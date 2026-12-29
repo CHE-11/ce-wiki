@@ -1,4 +1,5 @@
 import { VaultFiles } from "./VaultFiles";
+import { NoteLink } from "./NoteLink";
 import { ImageDocument, NoteImage, type EditImage } from "./NoteImage";
 import { useVaultComponents, VaultComponent } from "./VaultComponent";
 import { createContext, useContext, useRef } from "react";
@@ -64,7 +65,7 @@ const components: Components = {
     const target = node?.properties["data-toc-target"];
     if (typeof target === "string") {
       return (
-        <a id={target + "-link"} href={href} className="text-sky-400 hover:underline focus-visible:outline-1 focus-visible:outline-sky-400"
+        <NoteLink id={target + "-link"} href={href} className="focus-visible:outline-1 focus-visible:outline-sky-400"
           onClick={event => {
             event.preventDefault();
             // Reunite the live fragments before looking up a body-relative line.
@@ -73,17 +74,17 @@ const components: Components = {
               () => root.current?.querySelector<HTMLElement>("#" + CSS.escape(target)) ?? null,
               lines => flushSync(() => lines.forEach(line => folds?.toggle(line))),
             );
-          }}>{children}</a>
+          }}>{children}</NoteLink>
       );
     }
     const missing = Boolean(href?.startsWith("wiki-link:") && !resolveWikiLink(relative, new URLSearchParams(href.slice("wiki-link:".length)).get("target") ?? "", catalog, aliases));
     if (missing && !showUnresolvedLinks) return <span id={id + "-plain-link"}>{children}</span>;
     return (
-      <a
+      <NoteLink
         {...props}
         id={typeof props.id === "string" ? props.id : undefined}
         href={href}
-        className={cn("hover:underline", missing ? "text-amber-300" : "text-sky-400 hover:text-sky-300")}
+        missing={missing}
         onMouseEnter={event => {
           if (!hoverPreview || !href?.startsWith("wiki-link:")) return;
           const target = new URLSearchParams(href.slice("wiki-link:".length)).get("target") ?? "";
@@ -103,7 +104,7 @@ const components: Components = {
         }}
       >
         {children}
-      </a>
+      </NoteLink>
     );
   },
   span: function WikiSpan({ node, children, ...props }) {

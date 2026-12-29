@@ -90,6 +90,13 @@ type Point = { x: number; y: number };
 type Size = { width: number; height: number };
 export const fitCamera = { zoom: 1, x: 0, y: 0 };
 
+export const graphInfoPositions = ["Top left", "Top center", "Top right", "Bottom left", "Bottom center", "Bottom right"] as const;
+
+export function snapGraphInfo(x: number, y: number, pane: Size & { left: number; top: number }) {
+  const column = Math.max(0, Math.min(2, Math.floor(3 * (x - pane.left) / pane.width)));
+  return graphInfoPositions[column + (y < pane.top + pane.height / 2 ? 0 : 3)];
+}
+
 // Camera offsets and the zoom anchor are relative to the center of the pane.
 export function zoomAt(camera: typeof fitCamera, factor: number, anchor: Point = fitCamera) {
   const zoom = Math.max(0.25, Math.min(32, camera.zoom * factor));
@@ -153,14 +160,55 @@ export function graphLabels(points: readonly LabelPoint[], size: Size) {
   return labels;
 }
 
+// Follow both directions, without walking a second edge in the same pass.
+export function adjacentGraphIds(ids: ReadonlySet<string>, links: readonly GraphLink[]) {
+  const next = new Set<string>();
+  for (const { from, to } of links) {
+    if (ids.has(from) && !ids.has(to)) next.add(to);
+    if (ids.has(to) && !ids.has(from)) next.add(from);
+  }
+  return next;
+}
+
+export function graphNeighborhood(active: string, links: readonly GraphLink[]) {
+  const first = adjacentGraphIds(new Set([active]), links);
+  const second = adjacentGraphIds(first, links);
+  second.delete(active);
+  return { first, second };
+}
+
+// Place the selected note at the camera origin. Dense layers get extra rings
+// so that zooming in can separate their dots even for very large hubs.
+export function focusLayout(active: string, size: Size, first: ReadonlySet<string>, second?: ReadonlySet<string>) {
+  const positions = new Map<string, Point>([[active, { x: 0, y: 0 }]]);
+  const rings = (count: number) => Math.ceil(Math.sqrt(count / 24));
+  const inner = rings(first.size);
+  const total = inner + rings(second?.size ?? 0);
+  const count = first.size + (second?.size ?? 0);
+  const maxRadius = Math.min(320, 110 + 22 * count) + 48 * (total - 1);
+  const radius = Math.min(maxRadius, Math.max(1, size.width / 2 - 38), Math.max(1, size.height / 2 - 38));
+
+  function place(ids: ReadonlySet<string>, offset: number) {
+    const count = rings(ids.size);
+    let i = 0;
+    for (const id of ids) {
+      const ring = i % count;
+      const length = Math.ceil((ids.size - ring) / count);
+      const angle = 2 * Math.PI * (Math.floor(i / count) + ring * 0.5) / length - Math.PI / 2;
+      const distance = radius * (offset + ring + 1) / total;
+      positions.set(id, { x: distance * Math.cos(angle), y: distance * Math.sin(angle) });
+      i++;
+    }
+  }
+  place(first, 0);
+  if (second) place(second, inner);
+  return positions;
+}
+
 export function localGraphIds(active: string, links: readonly GraphLink[], depth = 1) {
   const keep = new Set(active ? [active] : []);
   for (let hop = 0; hop < depth; hop += 1) {
-    const frontier = [...keep];
-    for (const link of links) {
-      if (frontier.includes(link.from)) keep.add(link.to);
-      if (frontier.includes(link.to)) keep.add(link.from);
-    }
+    for (const id of adjacentGraphIds(keep, links)) keep.add(id);
   }
   return keep;
 }

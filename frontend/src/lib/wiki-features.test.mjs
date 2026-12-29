@@ -127,6 +127,28 @@ test("graph layout keeps every note and local neighbors", () => {
   assert.deepEqual([...local].sort(), ["A.md", "B.md"]);
 });
 
+test("graph navigation gets wheel tilts and side buttons before the enclosing editor", () => {
+  const editor = new EventTarget();
+  const graph = new EventTarget();
+  const moves = [];
+  const removeEditor = bindWikiMouseNav(editor, delta => moves.push(["editor", delta]));
+  const removeGraph = bindWikiMouseNav(graph, delta => moves.push(["graph", delta]));
+  function dispatch(type, props) {
+    const event = new Event(type, { cancelable: true });
+    Object.assign(event, props, { composedPath: () => [graph, editor] });
+    // Node's EventTarget has no tree, so simulate parent capture first.
+    if (editor.dispatchEvent(event)) graph.dispatchEvent(event);
+  }
+  dispatch("wheel", { deltaX: -80, deltaY: 0, deltaMode: 0 });
+  dispatch("wheel", { deltaX: -65, deltaY: 0, deltaMode: 0 });
+  dispatch("mousedown", { button: 4 });
+  dispatch("mouseup", { button: 4 });
+  removeGraph();
+  dispatch("mousedown", { button: 3 });
+  removeEditor();
+  assert.deepEqual(moves, [["graph", -1], ["graph", 1], ["editor", -1]]);
+});
+
 test("mouse navigation retraces headings and previously visited tabs in visit order", () => {
   const editor = new EventTarget();
   const send = (type, props) => {

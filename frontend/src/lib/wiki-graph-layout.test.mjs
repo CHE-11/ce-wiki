@@ -2,6 +2,48 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as graph from "./wiki-graph-layout.ts";
 
+test("the note info handle snaps to six regions relative to the graph pane", () => {
+  const pane = { left: 160, top: 80, width: 900, height: 440 };
+  const position = (x, y) => graph.snapGraphInfo(x, y, pane);
+  assert.deepEqual([160, 610, 1060].map(x => position(x, 100)), ["Top left", "Top center", "Top right"]);
+  assert.deepEqual([160, 610, 1060].map(x => position(x, 510)), ["Bottom left", "Bottom center", "Bottom right"]);
+  assert.equal(position(459, 299), "Top left");
+  assert.equal(position(460, 300), "Bottom center");
+  assert.equal(position(760, 300), "Bottom right");
+  assert.equal(position(-20, 700), "Bottom left");
+});
+
+test("focus counts distinct notes by shortest distance in either link direction", () => {
+  const links = [
+    { from: "A", to: "A" },
+    { from: "A", to: "B" }, { from: "B", to: "A" },
+    { from: "C", to: "A" }, { from: "B", to: "C" },
+    { from: "B", to: "D" }, { from: "D", to: "C" },
+    { from: "E", to: "B" }, { from: "F", to: "E" },
+  ];
+  const { first, second } = graph.graphNeighborhood("A", links);
+  assert.deepEqual(first, new Set(["B", "C"]));
+  assert.deepEqual(second, new Set(["D", "E"]));
+  assert.deepEqual(graph.localGraphIds("A", links, 2), new Set(["A", "B", "C", "D", "E"]));
+  assert.deepEqual(graph.graphNeighborhood("orphan", links), { first: new Set(), second: new Set() });
+});
+
+test("focus fits the selected note at the center and keeps second-degree notes outside the first layer", () => {
+  const first = new Set(Array.from({ length: 60 }, (_, i) => String(i)));
+  const second = new Set(["X", "Y"]);
+  for (const size of [{ width: 265, height: 410 }, { width: 840, height: 260 }]) {
+    const direct = graph.focusLayout("root", size, first);
+    assert.equal(direct.size, first.size + 1);
+    assert.deepEqual(direct.get("root"), { x: 0, y: 0 });
+    const all = graph.focusLayout("root", size, first, second);
+    const radius = id => Math.hypot(all.get(id).x, all.get(id).y);
+    assert.ok(Math.max(...Array.from(first, radius)) < Math.min(...Array.from(second, radius)));
+    for (const { x, y } of all.values()) {
+      assert.ok(Math.abs(x) < size.width / 2 && Math.abs(y) < size.height / 2);
+    }
+  }
+});
+
 test("a dense vault with hubs and orphans has no stacked notes or rows pinned to the border", () => {
   const ids = Array.from({ length: 220 }, (_, i) => String(i));
   const links = ids.slice(5, 160).map((to, i) => ({ from: ids[i % 5], to }));

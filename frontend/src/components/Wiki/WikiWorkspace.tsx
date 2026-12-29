@@ -104,6 +104,7 @@ import { CommandPalette, type PaletteMode, type PaletteItem } from "./CommandPal
 import { SettingsDialog } from "./SettingsDialog";
 import { VaultDialog } from "./VaultDialog";
 import { LinkDialog, OpenWikiLink } from "./LinkDialog";
+import { NoteLinkSettings } from "./NoteLink";
 import { HoverPreview, noteHover, tagHover, type HoverTarget } from "./HoverPreview";
 import { ChoiceDialog, PromptDialog } from "./PromptDialog";
 import { NoteProperties } from "./NoteProperties";
@@ -1645,6 +1646,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
     <div id="wiki-root" className={visible ? "flex min-h-0 flex-1 flex-col" : "hidden"} inert={!visible}>
       <WindowBar desktop={desktop} vault={vaultName(explorerRoot)} shortcuts={settings.shortcuts} onPalette={setPalette} />
       <OpenWikiLink.Provider value={openExternalLink}>
+      <NoteLinkSettings.Provider value={settings}>
       <VaultFiles.Provider value={vaultFiles}>
       <main id="wiki-workspace" className="relative flex min-h-0 flex-1">
         <ActivityRail
@@ -1842,6 +1844,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         )}
       </main>
       </VaultFiles.Provider>
+      </NoteLinkSettings.Provider>
       </OpenWikiLink.Provider>
       {visible && linkUrl && <LinkDialog url={linkUrl} onClose={() => setLinkUrl(null)} />}
       <CommandPalette
@@ -1857,6 +1860,9 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         open={settingsOpen && visible}
         vaultPath={explorerRoot}
         settings={settings}
+        rails={rails}
+        onToggleIcon={toggleRailIcon}
+        onMoveItem={(item, side, index, band) => setRails(current => moveWikiRailItem(current, item, side, index, band, "all"))}
         onChange={persistSettings}
         onClose={() => setSettingsOpen(false)}
         onOpenVault={() => {

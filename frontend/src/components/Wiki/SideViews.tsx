@@ -213,7 +213,7 @@ export function GraphView({ notes, active, local, setLocal, onOpen }: {
     return pool;
   }, [activeNote, folder, local, notes, orphans, tag]);
   return (
-    <div id="wiki-graph-view" className="flex min-h-0 flex-1 flex-col overflow-auto p-2">
+    <div id="wiki-graph-view" className="flex min-h-0 flex-1 flex-col overflow-auto p-2 select-none **:select-none">
       <div id="wiki-graph-filters" className="mb-2 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
         <label id="wiki-graph-local-label" className="flex items-center gap-2 text-[11px] text-zinc-400">
           <input id="wiki-graph-local" type="checkbox" checked={local} onChange={event => setLocal(event.target.checked)} />

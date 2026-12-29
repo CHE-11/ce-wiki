@@ -42,9 +42,17 @@ export function moveNav(nav: WikiNav, delta: number) {
   return { nav: { ...nav, index }, entry: nav.stack[index] };
 }
 
+// A nested view such as the graph owns navigation before the editor's capture handler.
+const mouseNavRoots = new WeakSet<EventTarget>();
+
 export function bindWikiMouseNav(editor: HTMLElement, navigate: (delta: -1 | 1) => void) {
+  mouseNavRoots.add(editor);
+  function ownsNavigation(event: Event) {
+    return event.composedPath().find(target => mouseNavRoots.has(target)) === editor;
+  }
+
   function sideButton(event: MouseEvent) {
-    if (event.button !== 3 && event.button !== 4) return;
+    if ((event.button !== 3 && event.button !== 4) || !ownsNavigation(event)) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.type === "mousedown") navigate(event.button === 3 ? -1 : 1);
@@ -54,7 +62,7 @@ export function bindWikiMouseNav(editor: HTMLElement, navigate: (delta: -1 | 1) 
   let direction = 0;
   function wheel(event: WheelEvent) {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    if (!event.deltaX || event.deltaY) return;
+    if (!event.deltaX || event.deltaY || !ownsNavigation(event)) return;
     const delta = event.deltaX < 0 ? -1 : 1;
     // Pixel wheels can emit a burst per click. Leave small trackpad movements alone.
     const repeat = event.deltaMode === 0 && delta === direction && event.timeStamp - lastTilt < 120;
@@ -72,6 +80,7 @@ export function bindWikiMouseNav(editor: HTMLElement, navigate: (delta: -1 | 1) 
   editor.addEventListener("mousedown", sideButton, options);
   editor.addEventListener("mouseup", sideButton, options);
   return () => {
+    mouseNavRoots.delete(editor);
     editor.removeEventListener("wheel", wheel, options);
     editor.removeEventListener("mousedown", sideButton, options);
     editor.removeEventListener("mouseup", sideButton, options);

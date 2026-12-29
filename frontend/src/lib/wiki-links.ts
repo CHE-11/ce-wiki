@@ -404,8 +404,12 @@ export type NoteLink =
   | { kind: "heading"; heading: string }
   | { kind: "note"; path: string | null; heading: string; target: string };
 
+export function isExternalNoteLink(href: string) {
+  return /^https?:\/\//i.test(href);
+}
+
 export function resolveNoteLink(from: string, href: string, notes: readonly string[], aliases: Record<string, string> = {}): NoteLink | null {
-  if (/^https?:\/\//i.test(href)) return { kind: "external", href };
+  if (isExternalNoteLink(href)) return { kind: "external", href };
   const wiki = parseWikiHref(href);
   if (wiki) return { kind: "note", path: resolveWikiLink(from, wiki.target, notes, aliases), heading: wiki.heading, target: wiki.target };
   const hash = href.indexOf("#");

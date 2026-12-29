@@ -1,4 +1,4 @@
-import { Code2, Folder, FolderOpen, Keyboard, Link2, Monitor, Moon, Palette, RotateCcw, Save, Search, Sun, X } from "lucide-react";
+import { Blocks, Code2, Folder, FolderOpen, Keyboard, Link2, Monitor, Moon, Palette, RotateCcw, Save, Search, Sun, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { COLOR_MODE_OPTIONS, THEMES, normalizeTheme, publishAppearance, readAppearance } from "@/lib/appearance";
 import { patchAppSettings } from "@/lib/git-client";
@@ -10,14 +10,16 @@ import { DEFAULT_VAULT_SETTINGS, type VaultSettings } from "@/lib/wiki-vault";
 import { Dialog } from "../Dialogs/Dialog";
 import { NumberInput } from "../NumberInput";
 import { SettingsSwitch } from "../Settings/SettingsSwitch";
+import { ModuleSettings, matchingModules, type ModuleSettingsProps } from "./ModuleSettings";
+import { LinkPreview } from "./NoteLink";
 import { ShortcutSettings, matchingShortcuts } from "./ShortcutSettings";
 import { wikiFonts, wikiSettingsSections, wikiSidebarMetrics, visibleWikiSettings, type WikiSetting, type SettingsSection } from "./settings";
 
-const icons = { vault: FolderOpen, appearance: Palette, shortcuts: Keyboard, editor: Code2, files: Folder, links: Link2, autosave: Save, recovery: RotateCcw };
+const icons = { vault: FolderOpen, appearance: Palette, modules: Blocks, shortcuts: Keyboard, editor: Code2, files: Folder, links: Link2, autosave: Save, recovery: RotateCcw };
 const fieldClass = "h-8 min-w-0 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 text-sm text-zinc-100 outline-none focus:border-sky-500 disabled:opacity-50";
 const buttonClass = "rounded px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 focus-visible:outline-2 focus-visible:outline-sky-500";
 
-type Props = {
+type Props = ModuleSettingsProps & {
   open: boolean;
   vaultPath: string;
   settings: VaultSettings;
@@ -200,13 +202,14 @@ function SettingRow({ field, settings, onChange }: Pick<Props, "settings" | "onC
   );
 }
 
-function SettingsForm({ vaultPath, settings, onChange, onOpenVault }: Omit<Props, "open" | "onClose">) {
+function SettingsForm({ vaultPath, settings, onChange, onOpenVault, ...railProps }: Omit<Props, "open" | "onClose">) {
   const [active, setActive] = useState<SettingsSection["id"]>(wikiSettingsSections[0].id);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const shortcuts = active === "shortcuts" || query.trim() ? matchingShortcuts(query, settings.shortcuts) : [];
-  const sections = visibleWikiSettings(active, query, themeNames, shortcuts.length > 0);
+  const modules = active === "modules" || query.trim() ? matchingModules(query) : [];
+  const sections = visibleWikiSettings(active, query, themeNames, shortcuts.length > 0, modules.length > 0);
   const [appearance, setAppearance] = useState(readAppearance);
   const [appearanceError, setAppearanceError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -332,6 +335,9 @@ function SettingsForm({ vaultPath, settings, onChange, onOpenVault }: Omit<Props
                   {section.fields.map(field => field.key === "shortcuts" ? (
                     <ShortcutSettings key={field.key} items={shortcuts} value={settings.shortcuts}
                       onChange={shortcuts => onChange({ ...settings, shortcuts })} />
+                  ) : field.key === "modules" ? (
+                    <ModuleSettings key={field.key} {...railProps} items={modules}
+                      onShowAll={() => { setActive("modules"); setQuery(""); }} />
                   ) : "action" in field ? (
                     <div id="wiki-settings-current-vault" key={field.key}
                       className="flex flex-wrap items-center gap-3 py-3">
@@ -361,6 +367,7 @@ function SettingsForm({ vaultPath, settings, onChange, onOpenVault }: Omit<Props
                   ))}
                 </div>
                 {section.id === "appearance" && !searching && <AppearancePreview settings={settings} />}
+                {section.id === "links" && !searching && <LinkPreview settings={settings} />}
               </section>
             );
           })}
@@ -375,16 +382,22 @@ function SettingsForm({ vaultPath, settings, onChange, onOpenVault }: Omit<Props
 
       {appearanceError && <p id="wiki-settings-error" role="alert" className="px-4 py-2 text-xs wrap-anywhere text-red-400">{appearanceError}</p>}
       <div id="wiki-settings-footer" className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t border-zinc-800 px-3 py-2">
-        <button id="wiki-settings-reset" type="button" className={buttonClass} onClick={() => onChange({ ...DEFAULT_VAULT_SETTINGS })}>
-          Restore vault defaults
-        </button>
-        <p id="wiki-settings-path" className="text-[11px] wrap-anywhere text-zinc-400">Vault settings save to .ce-ade-vault/settings.json</p>
+        {sections.length === 1 && sections[0].id === "modules" ? (
+          <p id="wiki-modules-path" className="text-[11px] wrap-anywhere text-zinc-400">Module layout saves to .ce-ade-vault/workspace.json</p>
+        ) : (
+          <>
+            <button id="wiki-settings-reset" type="button" className={buttonClass} onClick={() => onChange({ ...DEFAULT_VAULT_SETTINGS })}>
+              Restore vault defaults
+            </button>
+            <p id="wiki-settings-path" className="text-[11px] wrap-anywhere text-zinc-400">Vault settings save to .ce-ade-vault/settings.json</p>
+          </>
+        )}
       </div>
     </div>
   );
 }
 
-export function SettingsDialog({ open, vaultPath, settings, onChange, onOpenVault, onClose }: Props) {
+export function SettingsDialog({ open, onClose, ...formProps }: Props) {
   return (
     <Dialog
       id="wiki-settings-dialog"
@@ -397,7 +410,7 @@ export function SettingsDialog({ open, vaultPath, settings, onChange, onOpenVaul
         <button id="wiki-settings-close" type="button" className={buttonClass} onClick={onClose}>Close</button>
       )}
     >
-      <SettingsForm vaultPath={vaultPath} settings={settings} onChange={onChange} onOpenVault={onOpenVault} />
+      <SettingsForm {...formProps} />
     </Dialog>
   );
 }

@@ -73,6 +73,9 @@ export type WikiRailState = {
   right: WikiRailSlot;
 };
 
+const linkStyles = ["default", "underlined", "bold", "highlighted", "plain"] as const;
+const linkIcons = ["none", "external", "link", "globe", "note"] as const;
+
 export type VaultSettings = {
   version: 1;
   defaultView: NoteView;
@@ -90,6 +93,10 @@ export type VaultSettings = {
   createMissingNotes: boolean;
   openLinksInNewPane: boolean;
   externalLinkTarget: "default" | "modal";
+  externalLinkStyle: typeof linkStyles[number];
+  externalLinkIcon: typeof linkIcons[number];
+  internalLinkStyle: typeof linkStyles[number];
+  internalLinkIcon: typeof linkIcons[number];
   showUnresolvedLinks: boolean;
   foldHeadings: boolean;
   fontFamily: "default" | "sans" | "serif" | "mono";
@@ -166,6 +173,10 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   createMissingNotes: true,
   openLinksInNewPane: false,
   externalLinkTarget: "default",
+  externalLinkStyle: "default",
+  externalLinkIcon: "none",
+  internalLinkStyle: "default",
+  internalLinkIcon: "none",
   showUnresolvedLinks: true,
   foldHeadings: true,
   fontFamily: "default",
@@ -360,6 +371,7 @@ export function moveWikiRailItem(
   side: WikiRailSide,
   index?: number,
   band?: WikiRailBand,
+  indexScope: "visible" | "all" = "visible",
 ): WikiRailState {
   const bands: Record<WikiRailSide, Record<WikiRailBand, WikiRailItem[]>> = {
     left: wikiRailBands(rails.left.order, rails.left.topCount),
@@ -377,7 +389,7 @@ export function moveWikiRailItem(
   }
   const targetBand: WikiRailBand = band ?? fromBand ?? "top";
   // Drag targets count rendered buttons, while the stored order includes hidden ones.
-  if (index !== undefined && rails.hidden.length) {
+  if (indexScope === "visible" && index !== undefined && rails.hidden.length) {
     const target = bands[side][targetBand];
     const visible = target.filter(entry => !rails.hidden.includes(entry));
     const from = visible.indexOf(item);
@@ -476,6 +488,10 @@ export function parseVaultSettings(raw: unknown, legacyTabs?: LegacyVaultTabSize
     createMissingNotes: asBool(data.createMissingNotes, DEFAULT_VAULT_SETTINGS.createMissingNotes),
     openLinksInNewPane: asBool(data.openLinksInNewPane, DEFAULT_VAULT_SETTINGS.openLinksInNewPane),
     externalLinkTarget: data.externalLinkTarget === "modal" ? "modal" : DEFAULT_VAULT_SETTINGS.externalLinkTarget,
+    externalLinkStyle: linkStyles.find(style => style === data.externalLinkStyle) ?? DEFAULT_VAULT_SETTINGS.externalLinkStyle,
+    externalLinkIcon: linkIcons.find(icon => icon === data.externalLinkIcon) ?? DEFAULT_VAULT_SETTINGS.externalLinkIcon,
+    internalLinkStyle: linkStyles.find(style => style === data.internalLinkStyle) ?? DEFAULT_VAULT_SETTINGS.internalLinkStyle,
+    internalLinkIcon: linkIcons.find(icon => icon === data.internalLinkIcon) ?? DEFAULT_VAULT_SETTINGS.internalLinkIcon,
     showUnresolvedLinks: asBool(data.showUnresolvedLinks, DEFAULT_VAULT_SETTINGS.showUnresolvedLinks),
     foldHeadings: asBool(data.foldHeadings, DEFAULT_VAULT_SETTINGS.foldHeadings),
     fontFamily: data.fontFamily === "sans" || data.fontFamily === "serif" || data.fontFamily === "mono"

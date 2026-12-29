@@ -21,7 +21,8 @@ hooks.deregister();
 
 async function component(name, mocks = {}, exportName = name) {
   const source = await readFile(new URL("../components/Wiki/" + name + ".tsx", import.meta.url), "utf8");
-  const { outputText } = ts.transpileModule(source + "\nexport { " + exportName + " as TestedComponent };", {
+  const extra = exportName === null ? "" : "\nexport { " + exportName + " as TestedComponent };";
+  const { outputText } = ts.transpileModule(source + extra, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   });
   const exports = {};
@@ -29,7 +30,7 @@ async function component(name, mocks = {}, exportName = name) {
     exports,
     require: id => mocks[id] ?? libraries[id] ?? (id.startsWith(".") || id.startsWith("@") ? {} : require(id)),
   });
-  return exports.TestedComponent;
+  return exportName === null ? exports : exports.TestedComponent;
 }
 
 test("Wiki chat uses compact provider, thinking and access menus and locks them while running", async () => {
@@ -107,6 +108,32 @@ test("Wiki search marks repeated matches and keeps the first visible in long sni
   assert.equal(renderToStaticMarkup(highlight("title", "Unchanged", [])), "Unchanged");
 });
 
+test("rendered note links distinguish web URLs from vault paths and can omit either icon", async () => {
+  const { NoteLink, NoteLinkSettings, LinkPreview } = await component("NoteLink", {
+    "@/lib/wiki-links": await import("./wiki-links.ts"),
+  }, null);
+  const settings = libraries["@/lib/wiki-vault"].parseVaultSettings({
+    internalLinkStyle: "bold", externalLinkStyle: "underlined", externalLinkIcon: "globe",
+  });
+  const render = (href, changes, missing = false) => renderToStaticMarkup(
+    createElement(NoteLinkSettings.Provider, { value: { ...settings, ...changes } },
+      createElement(NoteLink, { href, missing }, "Read more")));
+  for (const href of ["wiki-link:target=Guide", "Guide.md", "#heading"]) {
+    assert.match(render(href), /font-bold/);
+    assert.doesNotMatch(render(href), /<svg/);
+    assert.match(render(href, { internalLinkIcon: "note" }), /<svg/);
+  }
+  const url = "HTTPS://example.com";
+  assert.match(render(url), /underline-offset-2/);
+  assert.match(render(url), /<svg[^>]*aria-hidden="true"/);
+  assert.doesNotMatch(render(url, { externalLinkIcon: "none", internalLinkIcon: "link" }), /<svg/);
+  assert.match(render("wiki-link:target=Missing", {}, true), /text-amber/);
+  assert.doesNotMatch(render("Guide.md", { internalLinkStyle: "plain" }), /text-sky|font-bold/);
+  assert.match(render("Guide.md", { internalLinkStyle: "highlighted" }), /bg-sky/);
+  const sample = renderToStaticMarkup(createElement(LinkPreview, { settings }));
+  assert.equal(sample.match(/<svg/g)?.length, 1);
+});
+
 test("Live Preview and Reading use the note font size at the current app zoom", async () => {
   const zoom = await import("./zoom.ts");
   let percent = 100;
@@ -144,8 +171,39 @@ test("wiki settings show the current vault name, full path and open action toget
     assert.match(html, /id="wiki-settings-vault-name"[^>]*>Field Notes</);
     assert.ok(html.includes(">" + vaultPath + "</p>"));
     assert.match(html, /id="wiki-open-vault"/);
+    assert.match(html, /id="wiki-settings-tab-modules"/);
     assert.match(html, /id="wiki-settings-tab-shortcuts"/);
   }
+});
+
+test("Modules lists every rail icon, including hidden entries and the fixed Settings action", async () => {
+  const mocks = {
+    "./ActivityRail": { WIKI_RAIL_META: await component("ActivityRail", {}, "WIKI_RAIL_META") },
+    "./settings": await import("../components/Wiki/settings.ts"),
+    "../Settings/SettingsSwitch": { SettingsSwitch: await component("../Settings/SettingsSwitch", {}, "SettingsSwitch") },
+  };
+  const Modules = await component("ModuleSettings", mocks);
+  const find = await component("ModuleSettings", mocks, "matchingModules");
+  const { DEFAULT_VAULT_WORKSPACE: w, WIKI_RAIL_ITEMS } = libraries["@/lib/wiki-vault"];
+  const rails = {
+    hidden: ["graph", "settings"],
+    left: { order: w.leftOrder, topCount: w.leftTopCount },
+    right: { order: w.rightOrder, topCount: w.rightTopCount },
+  };
+  const render = query => renderToStaticMarkup(createElement(Modules, { rails, items: find(query) }));
+  const html = render("");
+  assert.equal(html.match(/role="switch"/g).length, WIKI_RAIL_ITEMS.length + 1);
+  assert.equal(html.match(/<select /g).length, WIKI_RAIL_ITEMS.length);
+  assert.match(html, /id="wiki-module-files-switch"[^>]*checked=""/);
+  assert.doesNotMatch(html, /id="wiki-module-(graph|settings)-switch"[^>]*checked=""/);
+  assert.equal(html.match(/aria-label="Reorder [^"]+"/g)?.length, WIKI_RAIL_ITEMS.length);
+  assert.match(html, /aria-label="Reorder Graph"/);
+  assert.doesNotMatch(html, /aria-label="Reorder Settings"|id="wiki-module-\w+-(up|down)"/);
+  const filtered = render("module broken links");
+  assert.match(filtered, /id="wiki-module-broken-switch"/);
+  assert.doesNotMatch(filtered, /aria-label="Reorder /);
+  assert.doesNotMatch(filtered, /id="wiki-module-files-switch"/);
+  assert.match(filtered, /Show all to reorder/);
 });
 
 test("vault shortcuts support search, recording, conflict checks, clearing and reset", async () => {

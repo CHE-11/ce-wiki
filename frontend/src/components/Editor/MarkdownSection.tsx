@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { Children, createContext, useContext, type ComponentPropsWithoutRef } from "react";
+import { Children, cloneElement, createContext, isValidElement, useContext, type ComponentPropsWithoutRef } from "react";
 import type { ExtraProps } from "react-markdown";
 import { cn } from "../../lib/cn";
 
@@ -21,17 +21,19 @@ export function MarkdownSection({ node, children, ...props }: ComponentPropsWith
   const line = start + context.offset;
   const id = context.id + "-section-" + line;
   const [heading, ...body] = Children.toArray(children);
-  const headingNode = node?.children[0];
-  const isLargeHeading = headingNode?.type === "element" && (headingNode.tagName === "h1" || headingNode.tagName === "h2");
   const canFold = body.some(child => typeof child !== "string" || child.trim()) ||
     (context.continues && node?.properties["data-md-trailing"] === true);
   const collapsed = canFold && context.folded.has(line);
-  const label = (collapsed ? "Expand " : "Collapse ") + (node?.properties["data-md-title"] || "section");
+  const title = String(node?.properties["data-md-title"] || "section");
+  const label = (collapsed ? "Expand " : "Collapse ") + title;
 
   return (
-    <section id={id} className="relative mt-3 first:mt-0 [&:not(:first-child):has(>h1,>h2)]:mt-4">
-      {heading}
-      {canFold ? (
+    <section id={id} className="mt-3 first:mt-0 [&>:first-child]:relative [&:not(:first-child):has(>h1,>h2)]:mt-4">
+      {/* Inherit the heading's line height so the toggle stays centered on its first line. */}
+      {canFold && isValidElement<ComponentPropsWithoutRef<"h1">>(heading) ? cloneElement(
+        heading,
+        { "aria-label": heading.props["aria-label"] ?? title },
+        heading.props.children,
         <button
           id={id + "-toggle"}
           type="button"
@@ -39,14 +41,13 @@ export function MarkdownSection({ node, children, ...props }: ComponentPropsWith
           aria-label={label}
           aria-expanded={!collapsed}
           aria-controls={id + "-body"}
-          className={cn("absolute -left-5 -translate-x-[2px] flex size-5 cursor-pointer items-center justify-center rounded hover:bg-zinc-800 hover:text-zinc-100 focus-visible:outline-1 focus-visible:outline-sky-400",
-            isLargeHeading ? "top-1" : "top-0",
+          className={cn("absolute top-[0.5lh] -left-5 -translate-x-[2px] -translate-y-1/2 flex size-5 cursor-pointer items-center justify-center rounded hover:bg-zinc-800 hover:text-zinc-100 focus-visible:outline-1 focus-visible:outline-sky-400",
             collapsed ? "text-zinc-200" : "text-zinc-500")}
           onClick={() => context.toggle(line)}
         >
           <ChevronRight id={id + "-icon"} aria-hidden size={14} className={cn(!collapsed && "rotate-90")} />
         </button>
-      ) : null}
+      ) : heading}
       <div id={id + "-body"} data-md-body={line} hidden={collapsed}>{body}</div>
     </section>
   );

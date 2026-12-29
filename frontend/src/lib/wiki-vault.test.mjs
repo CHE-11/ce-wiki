@@ -45,6 +45,8 @@ test("wiki settings search spans sections and clearing returns to the selected s
   assert.deepEqual(keys("editor tabs"), ["tabSize"]);
   assert.deepEqual(keys("editor font"), ["fontSize", "editorFontSize"]);
   assert.deepEqual(keys("system dark"), ["colorMode"]);
+  assert.deepEqual(keys("activity rail"), ["modules"]);
+  assert.deepEqual(keys("reorder panels"), ["modules"]);
   assert.deepEqual(keys("sidebar height"), ["sidebarRowHeight"]);
   assert.deepEqual(keys("reading"), ["previewMaxWidth", "defaultView"]);
   assert.deepEqual(keys("max editor width"), ["liveMaxWidth", "previewMaxWidth", "sourceMaxWidth", "splitMaxWidth"]);
@@ -149,6 +151,26 @@ test("explorer globs match names at any depth and paths relative to the vault", 
   }
   for (const path of [".trash", "notes/draft12.md", "x/notes/draft2.md", "x/private/a.md", "x/root.md", "images/a/b/cache"]) {
     assert.equal(hidden(path), false, path);
+  }
+});
+
+test("internal and external link appearance can be searched, saved and reset independently", () => {
+  const defaults = parseVaultSettings({});
+  for (const kind of ["internal", "external"]) {
+    const fields = visibleWikiSettings("files", kind + " link")[0].fields;
+    for (const suffix of ["Style", "Icon"]) {
+      const key = kind + "Link" + suffix;
+      const field = fields.find(item => item.key === key);
+      assert.ok(field, key);
+      assert.equal(defaults[key], suffix === "Style" ? "default" : "none");
+      assert.equal(parseVaultSettings({ [key]: "invalid" })[key], defaults[key]);
+      if (suffix === "Icon") assert.ok(field.options.some(option => option.label === "No icon" && option.value === "none"));
+      else assert.deepEqual(field.options.map(option => option.label), ["Default", "Underlined", "Bold", "Highlighted", "Plain text"]);
+      for (const { value } of field.options) {
+        const custom = { ...defaults, [key]: value };
+        assert.deepEqual(parseVaultSettings(JSON.parse(serializeVaultFile(custom))), custom);
+      }
+    }
   }
 });
 
@@ -471,6 +493,20 @@ test("rail drops count visible icons while retaining hidden items in their bands
   assert.deepEqual(moved.hidden, rails.hidden);
   const bottom = moveWikiRailItem(moved, "graph", "right", 1, "bottom");
   assert.deepEqual(wikiRailBands(bottom.right.order, bottom.right.topCount).bottom, ["trash", "orphans", "graph"]);
+});
+
+test("module settings reorder adjacent hidden and visible icons in the full band", () => {
+  const rails = {
+    hidden: ["tags", "graph"],
+    left: { order: ["files", "tags", "graph", "dataview"], topCount: 3, open: true, active: "files" },
+    right: { order: ["search"], topCount: 1, open: false, active: "search" },
+  };
+  const down = moveWikiRailItem(rails, "files", "left", 2, "top", "all");
+  assert.deepEqual(down.left.order, ["tags", "files", "graph", "dataview"]);
+  const up = moveWikiRailItem(down, "graph", "left", 1, "top", "all");
+  assert.deepEqual(up.left.order, ["tags", "graph", "files", "dataview"]);
+  assert.deepEqual(up.hidden, rails.hidden);
+  assert.equal(up.left.topCount, 3);
 });
 
 test("closing either wiki panel preserves the other side and allows reopening from the rail", () => {
