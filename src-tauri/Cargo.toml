@@ -1,6 +1,6 @@
 [package]
 name = "ce-wiki"
-version = "0.1.1"
+version = "0.1.2"
 description = "A local Markdown wiki with linked notes and vault chat"
 edition = "2024"
 
