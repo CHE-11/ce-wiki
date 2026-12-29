@@ -1,0 +1,2 @@
+# Block agent access to matching project paths. Gitignore patterns, no ! exceptions.
+# .env

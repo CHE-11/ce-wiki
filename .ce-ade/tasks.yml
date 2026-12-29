@@ -1,0 +1,4 @@
+# Uncomment the example and replace the command with your project's test command.
+# Test:
+#   command: pnpm test
+#   group: test

@@ -1,0 +1,16 @@
+{
+  "name": "ce-wiki",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "pnpm --dir frontend dev",
+    "check:encoding": "node --test frontend/src/lib/ui-encoding.test.mjs",
+    "build": "pnpm run check:encoding && pnpm --dir frontend build",
+    "ts:check": "pnpm run check:encoding && pnpm --dir frontend exec tsc --noEmit",
+    "tauri": "tauri",
+    "test": "node --test \"frontend/src/lib/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

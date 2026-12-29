@@ -1,0 +1,467 @@
+import type { AdvertisedModel, AgentModelQuote, AiChatModel, AgentSettings, SessionModelCatalog, ThinkingMode } from "../../../types/git";
+
+export type InputModel = Pick<AiChatModel, "id" | "inputModalities">;
+
+export function modelInputs(model: InputModel) {
+  if (model.inputModalities?.length) return model.inputModalities;
+  // Custom IDs and offline drafts can precede discovery.
+  if (/^(?:amazon\/)?ergo-1\.0$/i.test(model.id.trim())) return ["text"];
+}
+
+/** Unknown capabilities keep the existing attachment behavior. */
+export function rejectsImages(id: string, models: readonly InputModel[]) {
+  const inputs = modelInputs(models.find(model => model.id === id) ?? { id });
+  return inputs != null && !inputs.includes("image");
+}
+
+export const THINKING_LEVELS: { id: ThinkingMode; label: string }[] = [
+  { id: "none", label: "None" },
+  { id: "minimal", label: "Minimal" },
+  { id: "low", label: "Low" },
+  { id: "medium", label: "Medium" },
+  { id: "high", label: "High" },
+  { id: "xhigh", label: "X-High" },
+  { id: "max", label: "Max" },
+];
+
+const THINKING_IDS = new Set<string>(THINKING_LEVELS.map((level) => level.id));
+
+export function isThinkingLevel(value: string): value is ThinkingMode {
+  return THINKING_IDS.has(value);
+}
+
+/** Map a provider effort name onto ce-wiki's thinking ids. */
+export function normalizeThinkingEffort(value: string): ThinkingMode | null {
+  const key = value.trim().toLowerCase().replace(/[_ ]+/g, "-");
+  if (key === "off" || key === "none") return "none";
+  if (key === "xhigh" || key === "x-high" || key === "extra-high") return "xhigh";
+  return isThinkingLevel(key) ? key : null;
+}
+
+function knownEfforts(values: readonly string[] | undefined): ThinkingMode[] | undefined {
+  if (!values) return undefined;
+  const next: ThinkingMode[] = [];
+  for (const value of values) {
+    const level = normalizeThinkingEffort(value);
+    if (level && !next.includes(level)) next.push(level);
+  }
+  return values.length > 0 && next.length === 0 ? undefined : next;
+}
+
+function mergeEfforts(rows: readonly AdvertisedModel[]): ThinkingMode[] | undefined {
+  if (!rows.length || rows.some((row) => row.efforts == null || (row.efforts.length > 0 && !knownEfforts(row.efforts)?.length))) {
+    return undefined;
+  }
+  const next: ThinkingMode[] = [];
+  for (const row of rows) {
+    for (const level of knownEfforts(row.efforts) ?? []) {
+      if (!next.includes(level)) next.push(level);
+    }
+  }
+  return next;
+}
+
+/**
+ * Thinking levels the current provider and model offer.
+ * `null` means the catalog has not said, so every level stays available.
+ */
+export function offeredThinking(rows: readonly SessionModelCatalog[] | null, agent: string, model: string): ThinkingMode[] | null {
+  const advertised = rows && advertisedModelsFor(rows, agent);
+  if (!advertised) return null;
+  const id = model.trim();
+  if (!id) {
+    const union = mergeEfforts(advertised);
+    return union ?? null;
+  }
+  const match = advertised.find((row) => row.id === id) ?? advertised.find((row) => antigravityBaseModel(row.id) === id);
+  if (!match) return null;
+  return knownEfforts(match.efforts) ?? null;
+}
+
+export function thinkingAllowed(offered: readonly ThinkingMode[] | null, level: ThinkingMode | null) {
+  return level == null || offered == null || offered.includes(level);
+}
+
+export function clampThinking(level: ThinkingMode | null, offered: readonly ThinkingMode[] | null): ThinkingMode | null {
+  return thinkingAllowed(offered, level) ? level : null;
+}
+
+/** The model's saved level, then the agent's. `null` leaves thinking to the agent. */
+export function defaultThinking(settings: Pick<AgentSettings, "thinking" | "modelThinking">, agent: string, model: string): ThinkingMode | null {
+  const id = model.trim();
+  const forModel = id ? settings.modelThinking?.[agent]?.[id] : undefined;
+  if (forModel && isThinkingLevel(forModel)) return forModel;
+  const forAgent = settings.thinking?.[agent];
+  return forAgent && isThinkingLevel(forAgent) ? forAgent : null;
+}
+
+/** Built-in agents. Used when the runtime list has not arrived yet. */
+export const BUILTIN_AGENTS = ["codex", "claude", "copilot", "opencode", "pi", "antigravity", "grok-build"];
+
+const BUILTIN_AGENT_LABELS: Record<string, string> = {
+  codex: "Codex",
+  claude: "Claude Code",
+  copilot: "GitHub Copilot",
+  opencode: "OpenCode",
+  pi: "Pi",
+  antigravity: "Antigravity",
+  "grok-build": "Grok Build",
+};
+
+/** Display name for a built-in agent. Custom labels stay with the caller. */
+export function builtinAgentLabel(name: string) {
+  const key = name.trim().toLowerCase();
+  return BUILTIN_AGENT_LABELS[key] ?? name;
+}
+
+/** Known agents in the saved menu order. Names missing from the order stay at the end, in their original order. */
+export function orderAgents(known: readonly string[], order: readonly string[] | null | undefined) {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const name of known) {
+    const key = name.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(name);
+  }
+  if (!order?.length) return unique;
+  const rank = new Map<string, number>();
+  for (const [index, name] of order.entries()) {
+    const key = name.trim().toLowerCase();
+    if (key && !rank.has(key)) rank.set(key, index);
+  }
+  return unique
+    .map((name, index) => ({ name, index, rank: rank.get(name.toLowerCase()) ?? Number.MAX_SAFE_INTEGER }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((item) => item.name);
+}
+
+/** A missing list means every agent, matching a settings file that has no enabled list. */
+export function agentEnabled(name: string, enabledAgents: readonly string[] | null | undefined) {
+  if (enabledAgents == null) return true;
+  const key = name.trim().toLowerCase();
+  return key.length > 0 && enabledAgents.some((item) => item.trim().toLowerCase() === key);
+}
+
+/** Agents the editor menu offers. A missing list means every known agent, in `order` when one is saved. */
+export function selectableAgents(known: readonly string[], enabledAgents: readonly string[] | null | undefined, order?: readonly string[] | null) {
+  const unique = orderAgents(known, order);
+  if (enabledAgents == null) return unique;
+  return unique.filter((name) => agentEnabled(name, enabledAgents));
+}
+
+const ANTIGRAVITY_EFFORT = /^(.*)-(xhigh|high|medium|low|minimal)$/;
+
+/** Current Antigravity IDs omit the thinking suffix that older CLIs baked into the model. */
+export function antigravityBaseModel(id: string) {
+  const match = ANTIGRAVITY_EFFORT.exec(id.trim());
+  return match ? match[1] : id.trim();
+}
+
+/** Thinking level that an older Antigravity model ID carried in its suffix. */
+export function antigravityEffort(id: string): ThinkingMode | null {
+  const match = ANTIGRAVITY_EFFORT.exec(id.trim());
+  return match && isThinkingLevel(match[2]) ? match[2] : null;
+}
+
+function collapseAntigravityModels(models: AdvertisedModel[]) {
+  const current = models.some((model) => !ANTIGRAVITY_EFFORT.test(model.id));
+  if (!current) return models;
+  const seen = new Set<string>();
+  const next: AdvertisedModel[] = [];
+  for (const model of models) {
+    const id = antigravityBaseModel(model.id);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const named = models.find((row) => row.id === id);
+    const variants = models.filter((row) => antigravityBaseModel(row.id) === id);
+    const efforts = mergeEfforts(variants);
+    const base = named ?? { id, name: model.name.replace(/\s*\((?:Minimal|Low|Medium|High|XHigh|Extra(?: high)?)\)$/i, "").trim() || id };
+    next.push(efforts ? { ...base, efforts } : base);
+  }
+  return next;
+}
+
+/** Map a saved Antigravity ID onto the list Settings and chat currently show. */
+export function canonicalAgentModel(agent: string, id: string, known: readonly { id: string }[] | null | undefined) {
+  const value = id.trim();
+  if (!value || agent.trim().toLowerCase() !== "antigravity") return value;
+  const base = antigravityBaseModel(value);
+  if (base === value) return value;
+  if (!known?.length || known.some((row) => row.id === base) || known.some((row) => !ANTIGRAVITY_EFFORT.test(row.id))) return base;
+  return value;
+}
+
+/** Both Settings and chat pickers use the provider-wide catalog. */
+export function advertisedModelsFor(rows: readonly SessionModelCatalog[], agent: string): AdvertisedModel[] | null {
+  const mine = rows.filter((row) => row.agent.toLowerCase() === agent.trim().toLowerCase());
+  if (agent.trim().toLowerCase() === "codex") {
+    const probe = mine.find((row) => row.session === "ce-wiki-models" && !row.cwd);
+    return probe?.models.map((model) => ({ ...model, efforts: knownEfforts(model.efforts) })) ?? null;
+  }
+  if (mine.length === 0) return null;
+  const models: AdvertisedModel[] = [];
+  const index = new Map<string, number>();
+  for (const row of mine) {
+    for (const model of row.models) {
+      const id = model.id.trim();
+      if (!id) continue;
+      const efforts = knownEfforts(model.efforts);
+      const existing = index.get(id);
+      if (existing != null) {
+        // Session snapshots can list a model before the probe reports its thinking levels.
+        if (model.inputModalities?.length && (!models[existing].inputModalities || row.session === "ce-wiki-models")) {
+          models[existing] = { ...models[existing], inputModalities: model.inputModalities };
+        }
+        if (models[existing].efforts == null && efforts) models[existing] = { ...models[existing], efforts };
+        continue;
+      }
+      index.set(id, models.length);
+      models.push({ ...model, id, name: model.name.trim() || id, efforts });
+    }
+  }
+  return agent.trim().toLowerCase() === "antigravity" ? collapseAntigravityModels(models) : models;
+}
+
+type Catalog = Record<string, readonly AgentModelQuote[]>;
+
+function claudeName(name: string) {
+  return name.trim().toLowerCase().replace(/^.*\//, "").replace(/^claude[ -]+/, "").replace(/\s*\(latest\)$/, "").replace(/[ ._-]+/g, "-");
+}
+
+export function claudeMetadata(model: AdvertisedModel, catalog: Catalog, agent = "") {
+  const [provider, id] = model.id.includes("/") ? model.id.toLowerCase().split("/", 2) : [agent, model.id.toLowerCase()];
+  const copilot = provider === "github-copilot" || provider === "copilot";
+  const claude = provider === "claude-agent" || provider === "claude" || provider === "anthropic";
+  if (!claude && !id.startsWith("claude-")) return;
+  const alias = claudeName(id);
+  const family = alias.split("-")[0];
+  const named = claudeName(model.name);
+  const key = /\d/.test(alias) ? alias : named.startsWith(family + "-") && /\d/.test(named) ? named : alias;
+  const upstream = catalog.claude ?? [];
+  const pools = copilot ? [catalog.copilot ?? [], upstream] : [upstream];
+  const find = (rows: readonly AgentModelQuote[]) =>
+    rows.find(row => row.id === id) ??
+    rows.find(row => row.id === "claude-" + key) ??
+    rows.find(row => claudeName(row.name) === key || claudeName(row.id) === key);
+  const quote = pools.map(find).find(Boolean);
+  if (quote) {
+    const fallback = copilot ? find(upstream) : undefined;
+    return {
+      ...quote,
+      releaseDate: quote.releaseDate ?? fallback?.releaseDate,
+      lastUpdated: quote.lastUpdated ?? fallback?.lastUpdated,
+    };
+  }
+  // A bare family alias follows the newest standard release. Never substitute a different explicit version.
+  if (!claude || !["opus", "sonnet", "haiku", "fable"].includes(key)) return;
+  const latest = upstream.filter(row => {
+    const name = claudeName(row.name);
+    return name.startsWith(key + "-") && /^\d+(-\d+)?$/.test(name.slice(key.length + 1));
+  }).sort((a, b) => (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "") ||
+    b.name.localeCompare(a.name, undefined, { numeric: true }))[0];
+  if (latest) return { ...latest, estimatedFrom: latest.name };
+}
+
+function modelKey(value: string) {
+  return value.toLowerCase().replace(/^.*\//, "").replace(/^(google|openai) +/, "")
+    .replace(/[^a-z0-9]+/g, "-").replace(/-$/, "");
+}
+
+const referenceProviders = new Map([
+  ["muse", "muse"], ["flint", "flint"], ["hy4", "tencent"], ["big", "opencode"],
+  ["grok", "xai"], ["composer", "cursor"], ["kimi", "moonshotai"], ["glm", "zai"],
+  ["deepseek", "deepseek"], ["mimo", "xiaomi"], ["nemotron", "nvidia"],
+]);
+
+function referenceKey(value: string) {
+  return modelKey(value)
+    .replace(/^cursor-composer-/, "composer-")
+    .replace(/^(composer|muse-ember|muse-wonder|flint)-v(?=\d)/, "$1-")
+    .replace(/^(muse-wonder|muse-ember)-(\d+)-0$/, "$1-$2")
+    .replace(/^nvidia-nemotron-/, "nemotron-")
+    .replace(/^glm-(\d+)p(\d+)/, "glm-$1-$2")
+    .replace(/^deepseek-v(\d)(\d)(?=-|$)/, "deepseek-v$1-$2");
+}
+
+function referenceMetadata(model: AdvertisedModel, catalog: Catalog, agent: string): AgentModelQuote | undefined {
+  const key = referenceKey(model.id);
+  const upstream = referenceProviders.get(key.split("-")[0]);
+  if (!upstream) return;
+  const provider = model.id.includes("/") ? model.id.split("/")[0].toLowerCase() : agent;
+  const free = provider === "opencode" && key.endsWith("-free");
+  const base = free ? key.slice(0, -5) : key.replace(/^(deepseek-v.+)-(?:\d{4}|\d{8})$/, "$1");
+  const pools = new Set([catalog[provider], catalog["@" + provider], catalog["@" + upstream],
+    catalog["@opencode"], catalog.opencode, catalog["@vercel"], catalog["@openrouter"]]);
+  if (["cursor", "muse", "flint", "tencent", "opencode"].includes(upstream)) {
+    for (const [source, rows] of Object.entries(catalog)) {
+      if (source.startsWith("@")) pools.add(rows);
+    }
+  }
+  const find = (target: string) => {
+    let best: AgentModelQuote | undefined;
+    for (const rows of pools) {
+      if (!rows) continue;
+      const row = rows.find(item => referenceKey(item.id) === target) ??
+        rows.find(item => referenceKey(item.name) === target && !referenceKey(item.id).endsWith("-free"));
+      if (!row) continue;
+      best = best ? {
+        ...best,
+        inputPerMillion: Number.isFinite(best.inputPerMillion) ? best.inputPerMillion : row.inputPerMillion,
+        outputPerMillion: Number.isFinite(best.outputPerMillion) ? best.outputPerMillion : row.outputPerMillion,
+        releaseDate: best.releaseDate ?? row.releaseDate,
+        lastUpdated: best.lastUpdated ?? row.lastUpdated,
+      } : row;
+      if (best.releaseDate && best.lastUpdated && Number.isFinite(best.inputPerMillion) && Number.isFinite(best.outputPerMillion)) break;
+    }
+    return best;
+  };
+  const exact = find(key);
+  if (key === base) return exact;
+  const fallback = find(base);
+  if (!free && !exact) return fallback && { ...fallback, estimatedFrom: fallback.name };
+  return {
+    id: model.id, name: model.name,
+    inputPerMillion: exact?.inputPerMillion ?? 0,
+    outputPerMillion: exact?.outputPerMillion ?? 0,
+    releaseDate: exact?.releaseDate ?? fallback?.releaseDate,
+    lastUpdated: exact?.lastUpdated ?? fallback?.lastUpdated,
+    estimatedFrom: fallback && (!exact?.releaseDate || !exact.lastUpdated) ? fallback.name : undefined,
+  };
+}
+
+function catalogMetadata(model: AdvertisedModel, catalog: Catalog, agent = ""): AgentModelQuote | undefined {
+  const id = modelKey(model.id);
+  const gemini = id.startsWith("gemini-");
+  if (!gemini && !id.startsWith("gpt-")) {
+    return referenceMetadata(model, catalog, agent) ?? claudeMetadata(model, catalog, agent);
+  }
+
+  const provider = model.id.includes("/") ? model.id.split("/")[0].toLowerCase() : agent;
+  const upstream = (gemini ? catalog.gemini : catalog.codex) ?? [];
+  const find = (rows: readonly AgentModelQuote[], key: string) =>
+    rows.find(row => row.id === key) ??
+    rows.find(row => modelKey(row.id) === key || modelKey(row.name) === key);
+  const direct = find(upstream, id) ?? (gemini ? find(catalog["@google"] ?? [], id) : undefined);
+  const copilot = provider === "github-copilot" || provider === "copilot"
+    ? find(catalog.copilot ?? [], id) : undefined;
+  if (copilot) return {
+    ...copilot,
+    releaseDate: copilot.releaseDate ?? direct?.releaseDate,
+    lastUpdated: copilot.lastUpdated ?? direct?.lastUpdated,
+  };
+  if (direct) return direct;
+
+  // Preserve runtime IDs. A routing tier or orchestrator can have its own rates.
+  const estimate = (row?: AgentModelQuote) => row && { ...row, estimatedFrom: row.name };
+  if (/^gemini-\d+-\d+-pro$/.test(id)) {
+    const preview = [...upstream, ...(catalog["@google"] ?? [])].filter(row => {
+      const slug = modelKey(row.id);
+      return slug === id + "-preview" || slug === id + "-latest" ||
+        (slug.startsWith(id + "-preview-") && /^[\d-]+$/.test(slug.slice(id.length + 9)));
+    }).sort((a, b) => (b.releaseDate ?? "").localeCompare(a.releaseDate ?? ""));
+    return estimate(preview[0]);
+  }
+  const base = id.replace(/-(fast|highspeed)$/, "");
+  if (base !== id) {
+    const quote = find(upstream, base + "-priority") ?? find(upstream, base);
+    if (quote) return estimate(quote);
+  }
+  const orchestrator = /^gemini-pro-orchestrator(?:-([a-z0-9]+))?$/.exec(id);
+  const named = modelKey(model.name);
+  if (orchestrator && /^gemini-\d/.test(named)) {
+    const quote = find(upstream, named);
+    if (quote) return estimate(quote);
+  }
+  // Match a named generation across minor releases, without crossing a major version.
+  const generation = /^(gemini|gpt)-(\d+)-([a-z]+)$/.exec(base);
+  if (!orchestrator && !generation) return;
+  const family = orchestrator?.[1] ?? generation?.[3] ?? "pro";
+  const major = generation?.[2];
+  const matches = (value: string) => {
+    const key = modelKey(value);
+    if (!key.startsWith(gemini ? "gemini-" : "gpt-")) return false;
+    const tokens = key.split("-").slice(1);
+    if (major && tokens[0] !== major) return false;
+    if (!tokens.includes(family)) return false;
+    // A named orchestrator may include "pro", but never borrow a different tier.
+    return tokens.every(token => token === family || /^\d+$/.test(token) ||
+      ["preview", "latest", "stable", "experimental", "exp", "high", "low"].includes(token) ||
+      (gemini && token === "pro"));
+  };
+  const candidates = upstream.filter(row => matches(row.id) || matches(row.name));
+  candidates.sort((a, b) => (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "") ||
+    a.id.length - b.id.length || a.id.localeCompare(b.id));
+  return estimate(candidates[0]);
+}
+
+export function quotesForAdvertised(catalog: readonly AgentModelQuote[], advertised: readonly AdvertisedModel[] | null, agent = "", catalogs: Catalog = {}): AgentModelQuote[] {
+  advertised ??= catalog;
+  const byId = new Map(catalog.map((model) => [model.id, model]));
+  const sources = { ...catalogs, [agent]: catalog };
+  return advertised.map((model) => {
+    const exact = byId.get(model.id);
+    // Only an exact catalog ID can fill in missing inputs. Price estimates
+    // may describe a different model or version.
+    const inputModalities = model.inputModalities ?? exact?.inputModalities;
+    if (exact?.releaseDate && exact.lastUpdated && Number.isFinite(exact.inputPerMillion) && Number.isFinite(exact.outputPerMillion)) {
+      return inputModalities === exact.inputModalities ? exact : { ...exact, inputModalities };
+    }
+    const match = catalogMetadata(model, sources, agent);
+    if (exact) return {
+      ...exact,
+      inputModalities,
+      estimatedFrom: exact.estimatedFrom ?? match?.estimatedFrom,
+      inputPerMillion: Number.isFinite(exact.inputPerMillion) ? exact.inputPerMillion : match?.inputPerMillion ?? Number.NaN,
+      outputPerMillion: Number.isFinite(exact.outputPerMillion) ? exact.outputPerMillion : match?.outputPerMillion ?? Number.NaN,
+      releaseDate: exact.releaseDate ?? match?.releaseDate,
+      lastUpdated: exact.lastUpdated ?? match?.lastUpdated,
+    };
+    if (match) return { ...match, inputModalities: inputModalities ?? (match.id === model.id ? match.inputModalities : undefined), id: model.id, name: model.name };
+    return { id: model.id, name: model.name || model.id, inputModalities, inputPerMillion: Number.NaN, outputPerMillion: Number.NaN };
+  });
+}
+
+export function providerModels(agent: string, defaultModelId: string, catalog: readonly AgentModelQuote[], advertised: readonly SessionModelCatalog[] | null, catalogs: Catalog = {}) {
+  const accessible = advertised && advertisedModelsFor(advertised, agent);
+  const resolvedDefault = canonicalAgentModel(agent, defaultModelId, accessible);
+  const quotes = agent === "codex" && accessible == null ? [] : quotesForAdvertised(catalog, accessible, agent, catalogs);
+  const rows = agent !== "codex" && resolvedDefault && !quotes.some(model => model.id === resolvedDefault)
+    ? [...quotes, ...quotesForAdvertised(catalog, [{ id: resolvedDefault, name: resolvedDefault }], agent, catalogs)]
+    : quotes;
+  return { rows, quotes, accessible, defaultModelId: resolvedDefault };
+}
+
+export function composerModels(provider: ReturnType<typeof providerModels>, hiddenIds: readonly string[] = []) {
+  const known = provider.accessible ?? provider.rows;
+  const currentId = (id: string) => {
+    const value = id.trim();
+    const base = antigravityBaseModel(value);
+    return base !== value && !known.some((row) => row.id === value) && known.some((row) => row.id === base) ? base : value;
+  };
+  const hidden = new Set(hiddenIds);
+  const catalog = provider.rows.filter(model => !hidden.has(model.id));
+  // Keep saved choices during discovery. An authoritative provider response can retire them.
+  const discovering = !provider.accessible && provider.quotes.length === 0;
+  const allowed = (id: string) => !hidden.has(id) && (discovering || catalog.some(model => model.id === id));
+  const fallback = allowed(provider.defaultModelId) ? provider.defaultModelId : "";
+  return { catalog, resolve: (id: string) => {
+    const next = currentId(id);
+    return !next || allowed(next) ? next : fallback;
+  } };
+}
+
+/** Output price per million tokens, used to color a model. */
+export function priceTone(outputPerMillion: number) {
+  if (outputPerMillion <= 2) return "emerald" as const;
+  if (outputPerMillion <= 10) return "sky" as const;
+  if (outputPerMillion <= 30) return "amber" as const;
+  return "rose" as const;
+}
+
+export function tokenPrice(value: number) {
+  if (!Number.isFinite(value)) return "";
+  const digits = value >= 100 ? 0 : value >= 10 ? 1 : value >= 1 ? 2 : 3;
+  const text = digits ? value.toFixed(digits).replace(/\.?0+$/, "") : value.toFixed(0);
+  return `$${text}`;
+}

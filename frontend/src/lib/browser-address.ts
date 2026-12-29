@@ -1,0 +1,55 @@
+const APP_PORTS = new Set([1421, 1432]);
+const BLOCKED_HOSTS = new Set(["tauri.localhost", "ipc.localhost", "asset.localhost"]);
+
+function hasScheme(value: string) {
+  const index = value.indexOf(":");
+  if (index <= 0) return false;
+  const scheme = value.slice(0, index);
+  const rest = value.slice(index + 1);
+  if (!/^[a-z]+$/i.test(scheme)) return false;
+  if (rest.startsWith("//")) return true;
+  return ["http", "https", "file", "javascript", "data", "tauri", "asset", "about"].includes(scheme.toLowerCase());
+}
+
+function looksLikeLoopback(value: string) {
+  const hostPort = value.split("/")[0] ?? "";
+  const host = hostPort.startsWith("[")
+    ? (hostPort.slice(1).split("]")[0] ?? "")
+    : (hostPort.split(":")[0] ?? "");
+  const normalized = host.toLowerCase().replace(/\.$/, "");
+  return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1" || normalized === "0.0.0.0";
+}
+
+/**
+ * A page the in-app browser can load.
+ * An empty string is a blank tab. `null` means the address is refused.
+ */
+export function browserAddress(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/[\u0000-\u001f\s]/.test(trimmed)) return null;
+  const withScheme = hasScheme(trimmed) ? trimmed : `${looksLikeLoopback(trimmed) ? "http" : "https"}://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
+  if (!host || BLOCKED_HOSTS.has(host)) return null;
+  const port = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
+  const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
+  if (loopback && APP_PORTS.has(port)) return null;
+  return parsed.href;
+}
+
+export function newBrowserKey() {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return `b${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+export function browserLabel(key: string) {
+  return `browser-${key}`;
+}
