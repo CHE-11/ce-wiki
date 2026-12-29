@@ -1,6 +1,6 @@
 import { Blocks, Code2, Folder, FolderOpen, FolderPlus, Keyboard, Link2, Monitor, Moon, Palette, RotateCcw, Save, Search, Sun, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { COLOR_MODE_OPTIONS, THEMES, normalizeTheme, publishAppearance, readAppearance } from "@/lib/appearance";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { COLOR_MODE_OPTIONS, THEMES, publishAppearance, readAppearance, resolveMode } from "@/lib/appearance";
 import { patchAppSettings } from "@/lib/git-client";
 import { folderPathColor } from "@/lib/tree-style";
 import { scaleByZoom, scaledPx, useZoomLevel } from "@/lib/zoom";
@@ -36,6 +36,49 @@ const modeIcons = { dark: Moon, light: Sun, system: Monitor };
 const themeNames = THEMES.map(theme => theme.label).join(" ");
 type Appearance = ReturnType<typeof readAppearance>;
 
+function subscribePalette(onChange: () => void) {
+  window.addEventListener("ce-wiki-palette-change", onChange);
+  return () => window.removeEventListener("ce-wiki-palette-change", onChange);
+}
+
+function ThemePicker({ id, appearance, onSelect }: {
+  id: string;
+  appearance: Appearance;
+  onSelect: (theme: Appearance["theme"]) => void;
+}) {
+  const getMode = () => resolveMode(appearance.colorMode);
+  const mode = useSyncExternalStore(subscribePalette, getMode, getMode);
+  return (
+    <div id={id + "-picker"} role="group" aria-labelledby={id + "-label"}
+      className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.75rem),1fr))] gap-2">
+      {THEMES.map(theme => {
+        const optionId = id + "-" + theme.id;
+        const selected = appearance.theme === theme.id;
+        const swatch = theme.swatch[mode];
+        return (
+          <button id={optionId} key={theme.id} type="button" aria-pressed={selected}
+            onClick={() => onSelect(theme.id)}
+            className={cn(
+              "flex items-center gap-2 rounded-md border px-2 py-1.5 text-left text-sm tracking-tight focus-visible:outline-2 focus-visible:outline-sky-500",
+              selected ? "border-sky-500 bg-zinc-800 text-zinc-100" : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:bg-zinc-800",
+            )}>
+            <span id={optionId + "-swatch"} aria-hidden="true" style={{ background: swatch.background }}
+              className="relative h-7 w-10 shrink-0 overflow-hidden rounded border border-zinc-600">
+              <span id={optionId + "-swatch-surface"} style={{ background: swatch.surface }}
+                className="absolute right-1 bottom-1 h-2.5 w-4 rounded-sm" />
+              <span id={optionId + "-swatch-accent"} style={{ background: swatch.accent }}
+                className="absolute top-1 left-1 size-1.5 rounded-full" />
+              <span id={optionId + "-swatch-text"} style={{ color: swatch.text }}
+                className="absolute top-0.5 right-1 text-[8px] leading-none font-semibold">A</span>
+            </span>
+            <span id={optionId + "-label"}>{theme.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function AppSettingRow({ field, appearance, onChange }: {
   field: Extract<WikiSetting, { app: true }>;
   appearance: Appearance;
@@ -43,18 +86,11 @@ function AppSettingRow({ field, appearance, onChange }: {
 }) {
   const id = "wiki-settings-" + field.id;
   return (
-    <div id={id} className="flex min-h-11 items-center justify-between gap-2 py-2 max-sm:flex-col max-sm:items-stretch">
-      <label id={id + "-label"} htmlFor={field.key === "theme" ? id + "-input" : undefined} className="text-sm text-zinc-200">
-        {field.label}
-      </label>
+    <div id={id} className={cn("flex min-h-11 gap-2 py-2",
+      field.key === "theme" ? "flex-col" : "items-center justify-between max-sm:flex-col max-sm:items-stretch")}>
+      <span id={id + "-label"} className="text-sm text-zinc-200">{field.label}</span>
       {field.key === "theme" ? (
-        <div id={id + "-picker"} className="relative sm:w-60">
-          <span id={id + "-swatch"} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 rounded-full bg-sky-400 ring-2 ring-zinc-700" />
-          <select id={id + "-input"} className={cn(fieldClass, "w-full pl-8")} value={appearance.theme}
-            onChange={event => onChange({ theme: normalizeTheme(event.target.value) })}>
-            {THEMES.map(theme => <option id={id + "-" + theme.id} key={theme.id} value={theme.id}>{theme.label}</option>)}
-          </select>
-        </div>
+        <ThemePicker id={id} appearance={appearance} onSelect={theme => onChange({ theme })} />
       ) : (
         <div id={id + "-options"} role="radiogroup" aria-labelledby={id + "-label"} className="flex rounded-md border border-zinc-700 bg-zinc-950 p-0.5 sm:w-60">
           {COLOR_MODE_OPTIONS.map(mode => {

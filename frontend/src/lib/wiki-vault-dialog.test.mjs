@@ -400,6 +400,42 @@ test("the Wiki sidebar preview scales folder icons and compact rows with text an
   }
 });
 
+test("App theme previews every palette in the active color mode and selects a theme by id", async () => {
+  const config = await import("../components/Wiki/settings.ts");
+  const appearance = await import("./appearance.ts");
+  const runtime = await import("react/jsx-runtime");
+  const actions = new Map();
+  const Row = await component("SettingsDialog", {
+    "react/jsx-runtime": { ...runtime, jsxs(type, props, key) {
+      if (type === "button") actions.set(props.id, props.onClick);
+      return runtime.jsxs(type, props, key);
+    } },
+    "@/lib/appearance": appearance,
+    "./settings": config,
+  }, "AppSettingRow");
+  const names = appearance.THEMES.map(theme => theme.label).join(" ");
+  const field = config.visibleWikiSettings("app", "Modern Dark", names)[0].fields[0];
+  let patch;
+  for (const colorMode of ["light", "dark", "system"]) {
+    const html = renderToStaticMarkup(createElement(Row, {
+      field, appearance: { theme: "nord", colorMode }, onChange: change => { patch = change; },
+    }));
+    assert.equal(actions.size, appearance.THEMES.length);
+    assert.equal(html.match(/aria-pressed="true"/g)?.length, 1);
+    for (const theme of appearance.THEMES) {
+      const id = "wiki-settings-theme-" + theme.id;
+      const button = html.split('id="' + id + '"')[1].split("</button>")[0];
+      assert.ok(button.includes('aria-pressed="' + (theme.id === "nord") + '"'));
+      assert.ok(button.includes(theme.label));
+      for (const color of Object.values(theme.swatch[appearance.resolveMode(colorMode)])) {
+        assert.ok(button.includes(color), theme.label + " " + colorMode);
+      }
+    }
+  }
+  actions.get("wiki-settings-theme-moderndark")();
+  assert.deepEqual({ ...patch }, { theme: "moderndark" });
+});
+
 test("Appearance shows a labeled full-width placeholder for each unset editor width", async () => {
   const config = await import("../components/Wiki/settings.ts");
   const Row = await component("SettingsDialog", {
