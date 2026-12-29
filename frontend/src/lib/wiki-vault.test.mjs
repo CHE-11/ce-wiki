@@ -58,6 +58,14 @@ test("wiki settings search spans sections and clearing returns to the selected s
   assert.deepEqual(search("   "), search(""));
 });
 
+test("App updates are available by section, version and action name", () => {
+  const sections = visibleWikiSettings("app", "");
+  assert.deepEqual(sections.map(section => section.title), ["App"]);
+  assert.deepEqual(sections[0].fields.map(field => field.label), ["Check for updates"]);
+  assert.deepEqual(visibleWikiSettings("vault", "app version"), sections);
+  assert.deepEqual(visibleWikiSettings("appearance", "check for updates"), sections);
+});
+
 test("Open vault is available from the Vault section and settings search", () => {
   const sections = visibleWikiSettings("vault", "");
   assert.deepEqual(sections.map(section => section.title), ["Vault"]);

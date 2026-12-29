@@ -37,6 +37,12 @@ export function appSettings() {
   return invoke<AppSettings>("app_settings");
 }
 
+export async function checkAppUpdate() {
+  if (import.meta.env.DEV) throw new Error("Check for updates from an installed build of ce-wiki.");
+  if (!navigator.onLine) throw new Error("You’re offline. Connect to the internet and try again.");
+  return invoke<string | null>("check_app_update");
+}
+
 export function themeCss() {
   return invoke<string>("theme_css");
 }

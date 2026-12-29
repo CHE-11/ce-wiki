@@ -10,12 +10,13 @@ import { DEFAULT_VAULT_SETTINGS, type VaultSettings } from "@/lib/wiki-vault";
 import { Dialog } from "../Dialogs/Dialog";
 import { NumberInput } from "../NumberInput";
 import { SettingsSwitch } from "../Settings/SettingsSwitch";
+import { AppUpdates } from "./AppUpdates";
 import { ModuleSettings, matchingModules, type ModuleSettingsProps } from "./ModuleSettings";
 import { LinkPreview } from "./NoteLink";
 import { ShortcutSettings, matchingShortcuts } from "./ShortcutSettings";
 import { wikiFonts, wikiSettingsSections, wikiSidebarMetrics, visibleWikiSettings, type WikiSetting, type SettingsSection } from "./settings";
 
-const icons = { vault: FolderOpen, appearance: Palette, modules: Blocks, shortcuts: Keyboard, editor: Code2, files: Folder, links: Link2, autosave: Save, recovery: RotateCcw };
+const icons = { vault: FolderOpen, app: Monitor, appearance: Palette, modules: Blocks, shortcuts: Keyboard, editor: Code2, files: Folder, links: Link2, autosave: Save, recovery: RotateCcw };
 const fieldClass = "h-8 min-w-0 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 text-sm text-zinc-100 outline-none focus:border-sky-500 disabled:opacity-50";
 const buttonClass = "rounded px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 focus-visible:outline-2 focus-visible:outline-sky-500";
 
@@ -338,6 +339,8 @@ function SettingsForm({ vaultPath, settings, onChange, onOpenVault, ...railProps
                   ) : field.key === "modules" ? (
                     <ModuleSettings key={field.key} {...railProps} items={modules}
                       onShowAll={() => { setActive("modules"); setQuery(""); }} />
+                  ) : field.key === "checkUpdates" ? (
+                    <AppUpdates key={field.key} label={field.label} />
                   ) : "action" in field ? (
                     <div id="wiki-settings-current-vault" key={field.key}
                       className="flex flex-wrap items-center gap-3 py-3">
@@ -382,7 +385,9 @@ function SettingsForm({ vaultPath, settings, onChange, onOpenVault, ...railProps
 
       {appearanceError && <p id="wiki-settings-error" role="alert" className="px-4 py-2 text-xs wrap-anywhere text-red-400">{appearanceError}</p>}
       <div id="wiki-settings-footer" className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t border-zinc-800 px-3 py-2">
-        {sections.length === 1 && sections[0].id === "modules" ? (
+        {sections.length === 1 && sections[0].id === "app" ? (
+          <p id="wiki-settings-app-scope" className="text-[11px] text-zinc-400">Updates apply to ce-wiki across all vaults.</p>
+        ) : sections.length === 1 && sections[0].id === "modules" ? (
           <p id="wiki-modules-path" className="text-[11px] wrap-anywhere text-zinc-400">Module layout saves to .ce-ade-vault/workspace.json</p>
         ) : (
           <>

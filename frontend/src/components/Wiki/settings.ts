@@ -37,6 +37,13 @@ export const wikiSettingsSections = [
     ],
   },
   {
+    id: "app",
+    title: "App",
+    fields: [
+      { id: "check-updates", key: "checkUpdates", label: "Check for updates", action: true, keywords: "version release ce-wiki" },
+    ],
+  },
+  {
     id: "appearance",
     title: "Appearance",
     fields: [

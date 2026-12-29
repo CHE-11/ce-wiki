@@ -136,6 +136,22 @@ mod test_daemon_boot {
 mod windows;
 
 #[tauri::command]
+async fn check_app_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let updater = app
+        .updater_builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|error| error.to_string())?;
+    updater
+        .check()
+        .await
+        .map(|update| update.map(|release| release.version))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn app_settings(app: tauri::AppHandle) -> Result<app_settings::AppSettings, String> {
     blocking(move||app_settings::app_settings(&app)).await
 }
@@ -770,6 +786,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let _ = app_settings::with_settings_lock(|| app_storage::migrate(app.handle(),"",""));
             settings_backup::start(app.handle().clone());
@@ -803,6 +820,7 @@ pub fn run() {
             #[cfg(debug_assertions)]
             dev_feedback::dev_feedback_push,
             app_settings,
+            check_app_update,
             theme_css,
             patch_app_settings,
             workspace_state,

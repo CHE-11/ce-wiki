@@ -171,9 +171,48 @@ test("wiki settings show the current vault name, full path and open action toget
     assert.match(html, /id="wiki-settings-vault-name"[^>]*>Field Notes</);
     assert.ok(html.includes(">" + vaultPath + "</p>"));
     assert.match(html, /id="wiki-open-vault"/);
+    assert.match(html, /id="wiki-settings-tab-app"/);
     assert.match(html, /id="wiki-settings-tab-modules"/);
     assert.match(html, /id="wiki-settings-tab-shortcuts"/);
   }
+});
+
+test("App update checks ignore duplicate requests and replace previous results on retry", async () => {
+  let resolve, calls = 0, check;
+  const { createStore } = await import("zustand/vanilla");
+  const runtime = await import("react/jsx-runtime");
+  const AppUpdates = await component("AppUpdates", {
+    "react/jsx-runtime": { ...runtime, jsxs(type, props, key) {
+      if (props.id === "wiki-settings-check-updates") check = props.onClick;
+      return runtime.jsxs(type, props, key);
+    } },
+    zustand: { create: init => {
+      const store = createStore(init);
+      return Object.assign(() => store.getState(), store);
+    } },
+    "@/lib/git-client": { checkAppUpdate: () => {
+      calls++;
+      if (calls === 1) return new Promise(done => { resolve = done; });
+      if (calls === 2) throw new Error("Offline");
+      return null;
+    } },
+  });
+  const render = () => renderToStaticMarkup(createElement(AppUpdates, { label: "Check for updates" }));
+  assert.match(render(), /Check for updates/);
+  const pending = check();
+  await check();
+  assert.equal(calls, 1);
+  assert.match(render(), /disabled="" aria-busy="true"/);
+  resolve("v1.2.3");
+  await pending;
+  assert.match(render(), /Update available \(v1\.2\.3\)/);
+  assert.match(render(), /View release/);
+  await check();
+  assert.match(render(), /Check failed\. Offline/);
+  assert.doesNotMatch(render(), /View release/);
+  await check();
+  assert.match(render(), /Up to date/);
+  assert.doesNotMatch(render(), /Offline|disabled=""/);
 });
 
 test("Modules lists every rail icon, including hidden entries and the fixed Settings action", async () => {
