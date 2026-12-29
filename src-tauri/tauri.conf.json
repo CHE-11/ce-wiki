@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ce-wiki",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "com.ce.wiki",
   "build": {
     "beforeDevCommand": "pnpm dev",
-    "devUrl": "http://localhost:1432",
+    "devUrl": "http://localhost:1435",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../frontend/dist"
   },
@@ -13,7 +13,7 @@
     "windows": [
       {
         "title": "ce-wiki",
-        "decorations": true,
+        "decorations": false,
         "shadow": true,
         "width": 1280,
         "height": 840,

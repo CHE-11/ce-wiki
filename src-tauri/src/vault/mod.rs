@@ -1,4 +1,4 @@
-//! The Knowledge vault: a local search index, undoable AI edits, and read-only tools for its chats.
+//! The Vault: a local search index, undoable AI edits, and read-only tools for its chats.
 //!
 //! Everything here stays on this computer. The index is a cache that can be deleted at any time.
 mod index;
@@ -17,12 +17,12 @@ pub(crate) use runs::{FileText, Run, Undone};
 
 use tauri::Manager;
 
-/// The first Knowledge chat of each provider. Chats made later add an ID to it.
+/// The first Wiki chat of each provider. Chats made later add an ID to it.
 const SESSION: &str = "knowledge-vault";
 const DIR: &str = ".ce-ade-vault";
 const MAX_NOTE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Whether a chat belongs to the Knowledge workspace. Keep in step with `isKnowledgeSession` in knowledge-vault.ts.
+/// Whether a chat belongs to the Wiki workspace. Keep in step with `isVaultSession` in wiki-vault.ts.
 pub(crate) fn is_session(name: &str) -> bool {
     name.strip_prefix(SESSION).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
@@ -32,7 +32,7 @@ fn is_note(path: &str) -> bool {
     [".md", ".markdown", ".mdx"].iter().any(|end| name.ends_with(end))
 }
 
-/// Folders that never hold notes. Keep in step with `isHiddenVaultPath` in knowledge-wiki.ts.
+/// Folders that never hold notes. Keep in step with `isHiddenVaultPath` in wiki-links.ts.
 fn hidden(relative: &str) -> bool {
     let first = relative.split('/').next().unwrap_or_default();
     [DIR, ".ce-ade", ".git", "node_modules", ".trash"].iter().any(|name| first.eq_ignore_ascii_case(name))

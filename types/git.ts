@@ -457,7 +457,7 @@ export interface TabStyle {
 }
 
 // Read only when upgrading a vault that predates per-vault tab sizing.
-export interface LegacyKnowledgeTabSizes {
+export interface LegacyVaultTabSizes {
   readonly knowledgeFontSize?: number;
   readonly knowledgeHeight?: number;
   readonly knowledgeMaxWidth?: number;
@@ -509,7 +509,7 @@ export interface AppSettings {
   iconOnlyTabs: boolean;
   /** Reveal hidden tab titles while the pointer or keyboard focus is on the tab. */
   showIconNamesOnHover: boolean;
-  tabStyle: TabStyle & LegacyKnowledgeTabSizes;
+  tabStyle: TabStyle & LegacyVaultTabSizes;
   backupTimeZone: string;
   /** Default parent folder where new projects are created. */
   defaultProjectsFolder: string;

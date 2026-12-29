@@ -16,7 +16,7 @@ pub fn prepend(root: &Path, prompt: &str, paths: &[String]) -> (String, Vec<Stri
     wrap_rules(LEAD, rules, prompt)
 }
 
-/// Puts knowledge-vault rules ahead of `prompt`. Coding-project rules stay out of this chat.
+/// Puts vault rules ahead of `prompt`. Coding-project rules stay out of this chat.
 pub fn prepend_vault(root: &Path, prompt: &str, paths: &[String]) -> (String, Vec<String>) {
     wrap_rules(VAULT_LEAD, collect_vault_rules(root, paths), prompt)
 }
@@ -280,7 +280,8 @@ fn label_of(root: &Path, path: &Path) -> String {
 }
 
 const LEAD: &str = "Follow these project rules from .ce-ade on every turn.\n\n";
-const VAULT_LEAD: &str = "Follow these knowledge vault rules from .ce-ade-vault on every turn.\n\n";
+const VAULT_LEAD: &str = "Follow these vault rules from .ce-ade-vault on every turn.\n\n";
+const LEGACY_VAULT_LEAD: &str = "Follow these knowledge vault rules from .ce-ade-vault on every turn.\n\n";
 const OMITTED: &str = "[Further rules were omitted because .ce-ade rules are too long.]\n\n";
 
 const END: &str = "<!-- /ce-wiki-rules -->\n\n";
@@ -292,8 +293,8 @@ fn rule_labels(body: &str) -> Vec<String> {
 
 /// Read the exact selection from the saved prompt, even after files change.
 pub(crate) fn unwrap_prompt(text: &str) -> (&str, Vec<String>) {
-    let lead = if text.starts_with(VAULT_LEAD) { VAULT_LEAD } else { LEAD };
-    let Some(body) = text.strip_prefix(lead) else {
+    let Some((lead, body)) = [LEAD, VAULT_LEAD, LEGACY_VAULT_LEAD].into_iter()
+        .find_map(|lead| text.strip_prefix(lead).map(|body| (lead, body))) else {
         return (text, Vec::new());
     };
     if let Some((rules, message)) = body.split_once(END) {
@@ -531,10 +532,12 @@ mod tests {
         fs::create_dir_all(root.join(".ce-ade-vault").join("rules")).unwrap();
         fs::write(root.join(".ce-ade-vault").join("rules").join("rules.mdc"), "Write clearly.").unwrap();
         let (prompt, labels) = prepend_vault(&root, "revise the note", &[]);
-        assert!(prompt.starts_with("Follow these knowledge vault rules from .ce-ade-vault on every turn."));
+        assert!(prompt.starts_with("Follow these vault rules from .ce-ade-vault on every turn."));
         assert!(prompt.contains("Write clearly."));
         assert!(!prompt.contains("Coding rule"));
         assert_eq!(labels, ["rules/rules.mdc"]);
+        let legacy = prompt.replacen(super::VAULT_LEAD, super::LEGACY_VAULT_LEAD, 1);
+        assert_eq!(unwrap_prompt(&legacy), unwrap_prompt(&prompt));
         assert_eq!(unwrap_prompt(&prompt), ("revise the note", labels));
         let (coding, _) = prepend(&root, "revise the note", &[]);
         assert!(coding.contains("Coding rule"));

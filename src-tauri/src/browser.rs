@@ -16,7 +16,7 @@ pub(crate) mod media;
 #[path = "browser_downloads.rs"]
 mod downloads;
 
-const APP_PORTS: [u16; 2] = [1421, 1432];
+const APP_PORTS: [u16; 2] = [1435, 1436];
 
 #[tauri::command]
 pub async fn browser_open(
@@ -415,8 +415,8 @@ mod tests {
         );
         assert!(public_page_url("file:///c:/windows").is_err());
         assert!(public_page_url("javascript:alert(1)").is_err());
-        assert!(public_page_url("http://localhost:1432/").is_err());
-        assert!(public_page_url("http://127.0.0.1:1421/").is_err());
+        assert!(public_page_url("http://localhost:1435/").is_err());
+        assert!(public_page_url("http://127.0.0.1:1436/").is_err());
         assert!(public_page_url("https://tauri.localhost/").is_err());
         assert!(public_page_url("   ").is_err());
     }
@@ -425,7 +425,8 @@ mod tests {
     fn popup_navigation_allows_blank_and_long_callbacks_but_blocks_app_pages() {
         for (address, allowed) in [
             ("about:blank", true),
-            ("http://localhost:1421/", false),
+            ("http://localhost:1435/", false),
+            ("http://localhost:1436/", false),
             ("https://tauri.localhost/", false),
             ("file:///tmp/test.html", false),
         ] {

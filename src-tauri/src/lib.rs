@@ -19,6 +19,9 @@ mod agent_transcripts;
 mod browser;
 mod cli;
 mod daemon;
+#[cfg(debug_assertions)]
+mod dev_feedback;
+mod loopback;
 mod editor;
 mod files;
 mod fs_edit;
@@ -770,6 +773,10 @@ pub fn run() {
         .setup(move |app| {
             let _ = app_settings::with_settings_lock(|| app_storage::migrate(app.handle(),"",""));
             settings_backup::start(app.handle().clone());
+            #[cfg(debug_assertions)]
+            if let Err(error) = dev_feedback::start(app.handle().clone()) {
+                eprintln!("ce-wiki debug feedback unavailable: {error}");
+            }
             agent_questions::install(app.handle());
             agents::install_emitter(app.handle().clone());
             let _ = app_settings::app_settings(app.handle());
@@ -783,7 +790,8 @@ pub fn run() {
                 let label = window.label().to_owned();
                 cli::take(&label);
                 let _ = window.emit("writer-changed", ());
-                let last = label == "main";
+                let last = windows::is_wiki(&label) && !window.app_handle().windows().keys()
+                    .any(|other| other != &label && windows::is_wiki(other));
                 tauri::async_runtime::spawn_blocking(move || watcher::release_window(&label));
                 // Detached browser windows must not keep the runtime alive.
                 if last {
@@ -792,6 +800,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(debug_assertions)]
+            dev_feedback::dev_feedback_push,
             app_settings,
             theme_css,
             patch_app_settings,
@@ -799,6 +809,7 @@ pub fn run() {
             save_workspace_state,
             standalone_document,
             take_cli_open,
+            windows::new_window,
             list_agent_models,
             agent_advertised_models,
             probe_agent_models,
@@ -858,6 +869,8 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 agent_cli::shutdown_catalog();
                 agents::remote::shutdown(app_settings::keep_agents_running(_app));
+                #[cfg(debug_assertions)]
+                dev_feedback::clear_endpoint();
                 agent_questions::shutdown();
                 agents::stop_all();
             }

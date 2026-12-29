@@ -1,6 +1,6 @@
 //! Reads what the index needs from one Markdown note.
 //!
-//! The rules match frontend/src/lib/knowledge-wiki.ts, so a link or tag means the same in both places.
+//! The rules match frontend/src/lib/wiki-links.ts, so a link or tag means the same in both places.
 use regex::Regex;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;

@@ -23,7 +23,7 @@ type PullRequestMarkdownProps = {
 
 const WIKI_SCHEMA = {
   ...defaultSchema,
-  protocols: { ...defaultSchema.protocols, href: [...(defaultSchema.protocols?.href ?? []), "knowledge-wiki"] },
+  protocols: { ...defaultSchema.protocols, href: [...(defaultSchema.protocols?.href ?? []), "wiki-link"] },
   tagNames: [...(defaultSchema.tagNames ?? []), "div", "span", "aside"],
   attributes: {
     ...defaultSchema.attributes,
@@ -109,7 +109,7 @@ export function PullRequestMarkdown({ id, source, className, onOpenUrl, editorSe
       <Markdown
         remarkPlugins={[remarkGfm, ...(remarkPlugins ?? [])]}
         rehypePlugins={[rehypeRaw, sanitize, ...(rehypePlugins ?? []), ...(editorSection ? [markdownSections] : [])]}
-        urlTransform={wikiLinks ? url => url.startsWith("knowledge-wiki:") ? url : defaultUrlTransform(url) : undefined}
+        urlTransform={wikiLinks ? url => url.startsWith("wiki-link:") ? url : defaultUrlTransform(url) : undefined}
         components={buildComponents(onOpenUrl, editorSection, followLinks, components)}
       >
         {source}

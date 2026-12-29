@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "sidebar": 252,
+  "leftOpen": true,
+  "leftView": "files",
+  "railVersion": 4,
+  "hiddenRailItems": [],
+  "leftOrder": [
+    "files",
+    "tags",
+    "graph",
+    "dataview"
+  ],
+  "leftTopCount": 4,
+  "rightOrder": [
+    "search",
+    "chat",
+    "backlinks",
+    "outline",
+    "outgoing",
+    "properties",
+    "broken",
+    "orphans",
+    "trash",
+    "recovery"
+  ],
+  "rightTopCount": 6,
+  "rightPanelOpen": true,
+  "rightPanelView": "chat",
+  "rightPanelWidth": 340,
+  "focusedPane": "knowledge-pane",
+  "layout": {
+    "kind": "pane",
+    "id": "knowledge-pane",
+    "tabs": [
+      "Untitled.md"
+    ],
+    "active": "Untitled.md"
+  },
+  "views": {},
+  "chatOpen": true,
+  "chatWidth": 340,
+  "chatAgent": "codex",
+  "chatModel": "",
+  "chatSession": "knowledge-vault"
+}

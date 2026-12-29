@@ -232,7 +232,7 @@ struct Token {
     exclude: bool,
 }
 
-/// The same syntax as `tokenize` in knowledge-search.ts.
+/// The same syntax as `tokenize` in wiki-search.ts.
 fn tokenize(query: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut rest = query.trim();

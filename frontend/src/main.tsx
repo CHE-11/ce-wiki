@@ -4,18 +4,23 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { KnowledgePaletteMode } from "./components/KnowledgeMode/KnowledgePalette";
+import { WindowBar } from "./components/WindowBar";
+import type { PaletteMode } from "./components/Wiki/CommandPalette";
 import { applyAppearance, applyUserThemeCss, publishAppearance, readAppearance } from "./lib/appearance";
 import { takeCliOpen, themeCss } from "./lib/git-client";
-import { vaultName } from "./lib/knowledge-recent";
+import { vaultName } from "./lib/recent-vaults";
 import { sameProject } from "./lib/paths";
 import { useSettings } from "./lib/stores/settings";
 import { loadWorkspaceState, flushWorkspaceState } from "./lib/workspace-state";
 import { applyZoom, readBaseFont, readZoom } from "./lib/zoom";
+import { devFeedbackEnabled, installDevFeedback } from "./lib/dev-feedback-client";
 import "./index.css";
 
-const KnowledgeMode = lazy(async () => ({ default: (await import("./components/KnowledgeMode/KnowledgeMode")).KnowledgeMode }));
-const desktop = isTauri() && getCurrentWebview().label === "main";
+const WikiWorkspace = lazy(async () => ({ default: (await import("./components/Wiki/WikiWorkspace")).WikiWorkspace }));
+const label = isTauri() ? getCurrentWebview().label : "";
+const desktop = label === "main" || label.startsWith("wiki-");
+
+if (devFeedbackEnabled && desktop) installDevFeedback();
 
 type Launch = Awaited<ReturnType<typeof takeCliOpen>>[number];
 
@@ -27,7 +32,7 @@ function Wiki({ initial }: { initial?: Launch }) {
   const [root, setRoot] = useState(launchRoot(initial));
   const [files, setFiles] = useState(initial?.files ?? []);
   const [nonce, setNonce] = useState(1);
-  const [palette, setPalette] = useState<KnowledgePaletteMode | null>(null);
+  const [palette, setPalette] = useState<PaletteMode | null>(null);
   const [error, setError] = useState(initial?.errors.join("\n"));
   const confirmChange = useRef<() => Promise<boolean>>(null);
   const current = useRef(root);
@@ -82,8 +87,11 @@ function Wiki({ initial }: { initial?: Launch }) {
       {error && <div role="alert" className="flex justify-between bg-red-950 p-2 text-sm text-red-200">
         {error}<button onClick={() => setError("")}>Dismiss</button>
       </div>}
-      <Suspense fallback={<p role="status" className="m-auto text-sm text-zinc-400">Opening ce-wiki...</p>}>
-        <KnowledgeMode desktop={desktop} visible confirmChange={confirmChange} root={root} files={files} fileNonce={nonce}
+      <Suspense fallback={<>
+        <WindowBar desktop={desktop} />
+        <p role="status" className="m-auto text-sm text-zinc-400">Opening ce-wiki...</p>
+      </>}>
+        <WikiWorkspace desktop={desktop} restoreLastVault={label === "main"} visible confirmChange={confirmChange} root={root} files={files} fileNonce={nonce}
           palette={palette} setPalette={setPalette}
           onRootChange={folder => { setRoot(folder); setFiles([]); setPalette(null); }} />
       </Suspense>
@@ -98,6 +106,7 @@ applyZoom(readZoom(), readBaseFont());
 
 async function start() {
   if (!desktop) return app.render(<Wiki />);
+  app.render(<WindowBar desktop />);
   const [settings] = await Promise.all([useSettings.getState().load(), loadWorkspaceState()]);
   publishAppearance(settings.theme, settings.colorMode);
   applyZoom(settings.fontZoom, settings.baseFontSize);
@@ -112,10 +121,11 @@ async function start() {
   app.render(<Wiki initial={initial} />);
 }
 
-start().catch(reason => app.render(
+start().catch(reason => app.render(<>
+  <WindowBar desktop={desktop} />
   <main role="alert" className="m-auto max-w-lg p-8">
     <h1>ce-wiki could not start</h1>
     <p className="my-4 text-sm text-red-300">{String(reason)}</p>
     <button className="rounded bg-zinc-800 px-3 py-2" onClick={() => location.reload()}>Try again</button>
   </main>
-));
+</>));

@@ -56,7 +56,7 @@ impl Dir {
 }
 
 #[test]
-fn only_knowledge_chats_are_knowledge_sessions() {
+fn only_vault_chats_are_vault_sessions() {
     assert!(is_session("knowledge-vault") && is_session("knowledge-vault-mx1"));
     assert!(!is_session("knowledge-vaults") && !is_session("main") && !is_session("my-knowledge-vault"));
 }

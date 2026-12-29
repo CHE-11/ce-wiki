@@ -25,6 +25,10 @@ export function takeCliOpen() {
   return invoke<CliOpen[]>("take_cli_open");
 }
 
+export function newWindow() {
+  return invoke<void>("new_window");
+}
+
 export function explorerIgnoreMarks(project: string, entries: ExplorerIgnoreEntry[], alwaysIgnore: string) {
   return invoke<ExplorerIgnoreMark[]>("explorer_ignore_marks", { project, entries, alwaysIgnore });
 }

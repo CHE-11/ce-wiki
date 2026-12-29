@@ -5,8 +5,11 @@ import { browserOpen, browserLayout, browserClose, browserReload } from "./brows
 
 test("vault links allow web pages and reject the app's own origin", () => {
   assert.equal(browserAddress("https://example.com"), "https://example.com/");
-  assert.equal(browserAddress("http://localhost:1432/"), null);
-  assert.equal(browserAddress("http://127.0.0.1:1432/"), null);
+  assert.equal(browserAddress("http://localhost:1435/"), null);
+  assert.equal(browserAddress("http://127.0.0.1:1435/"), null);
+  assert.equal(browserAddress("http://localhost:1436/"), null);
+  assert.equal(browserAddress("http://127.0.0.1:1436/"), null);
+  assert.equal(browserAddress("localhost:3000"), "http://localhost:3000/");
   assert.equal(browserAddress("https://tauri.localhost/"), null);
 });
 

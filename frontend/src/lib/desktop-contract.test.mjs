@@ -9,10 +9,12 @@ test("the desktop registers the commands used by the wiki clients", () => {
   const invoked = new Set(clients.flatMap(name =>
     Array.from(source(name).matchAll(/\binvoke(?:<[^;]*?>)?\(\s*"(\w+)"/g), match => match[1])
   ));
-  for (const command of ["search_directory", "agent_prompt", "vault_run_undo"]) {
+  for (const command of ["search_directory", "agent_prompt", "vault_run_undo", "new_window"]) {
     assert.ok(invoked.has(command), command);
   }
-  const handlers = source("../../../src-tauri/src/lib.rs").match(/generate_handler!\[([\s\S]*?)\]/)[1];
+  const handlers = source("../../../src-tauri/src/lib.rs")
+    .replaceAll("#[cfg(debug_assertions)]", "")
+    .match(/generate_handler!\[([\s\S]*?)\]/)[1];
   const registered = handlers.split(",").map(entry => entry.trim().split("::").at(-1)).filter(Boolean);
   assert.deepEqual(new Set(registered), invoked);
 });

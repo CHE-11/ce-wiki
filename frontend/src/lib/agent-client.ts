@@ -1,13 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
-import { isKnowledgeSession } from "./knowledge-vault";
+import { isVaultSession } from "./wiki-vault";
 import type { AgentAttachment, AgentPermissionDecision, AgentQuestionAnswer, AgentSession, PromptRequest, RunningAgentTurn, TurnResult } from "../../../types/agents";
 
 
 
-/** Chats of the Knowledge workspace, newest first. */
-export async function knowledgeSessions(project: string, agent: string) {
+/** Chats of the Wiki workspace, newest first. */
+export async function vaultSessions(project: string, agent: string) {
   const sessions = await invoke<AgentSession[]>("agent_sessions", { project, agent, includeClosed: false, indexHistory: false });
-  return sessions.filter(session => isKnowledgeSession(session.name));
+  return sessions.filter(session => isVaultSession(session.name));
 }
 
 export function ensureAgentSession(project: string, agent: string, name: string, simple = false) {

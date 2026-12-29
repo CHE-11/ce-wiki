@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
+  "description": "Capabilities for wiki windows",
   "windows": [
-    "main"
+    "main",
+    "wiki-*"
   ],
   "permissions": [
     "core:default",

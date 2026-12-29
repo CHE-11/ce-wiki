@@ -1,4 +1,73 @@
-# Uncomment the example and replace the command with your project's test command.
-# Test:
-#   command: pnpm test
-#   group: test
+# Tasks for this project. Run and stop them from the Tasks side panel.
+# Keys follow VS Code tasks.json: dependsOn, dependsOrder, group, detail, hide,
+# isBackground, readyPattern, options (cwd, env), and presentation (group, reveal, close).
+# Tasks with the same presentation.group open side by side in one split terminal.
+# Set showInStatusBar: false to keep a task off the status bar.
+# MCP servers for this project go in mcp.json next to this file.
+
+"Install Deps":
+  command: "pnpm install"
+  color: "#8fbce1"
+
+"Run Dev Hidden":
+  command: "pnpm tauri dev"
+  detail: "Default for agent testing. Inspect the hidden app with ce-wiki ui_tree and screenshot (PNG on Windows). Reuse either active dev task."
+  options:
+    env:
+      CE_WIKI_DEV_HIDDEN: "1"
+      CE_WIKI_AUTO_CLEAN: "1"
+  presentation:
+    reveal: silent
+  isBackground: true
+  readyPattern: "Finished .*dev.* profile"
+  mcpServer: "ce-wiki"
+
+"Run Dev":
+  command: "node scripts/run-dev.mjs"
+  options:
+    env:
+      CE_WIKI_AUTO_CLEAN: "1"
+  detail: "Show the running debug window or start one. A reused window stays attached to its original task."
+  color: "#cef413"
+  mcpServer: "ce-wiki"
+  isBackground: true
+  readyPattern: "Finished .*dev.* profile|Showing the existing debug window"
+
+"TS Check":
+  command: "pnpm ts:check"
+  color: "#16c498"
+
+"Build":
+  command: "pnpm build:exe"
+  detail: "Signed Windows installer. This does not start the debug window."
+  color: "#35f835"
+
+"Cargo Audit":
+  command: |
+    cd src-tauri
+    cargo audit --file "Cargo.lock"
+  color: "#ffb22d"
+
+"Quick Clean":
+  command: "cargo run --quiet --locked --offline --manifest-path scripts/cache-maintenance/Cargo.toml -- quick"
+  detail: "Clear Rust incremental caches and abandoned archives when Cargo is idle. Keep compiled dependencies and installers."
+  showInStatusBar: false
+  color: "#ffb22d"
+
+"Cargo Clean":
+  command: |
+    cd src-tauri
+    cargo clean
+  color: "#ff0202"
+  
+"Cargo Check":
+  command: "cargo check"
+  options:
+    cwd: "src-tauri"
+  color: "#16c498"
+
+"Bump":
+  command: |
+    node scripts/bump-version.mjs
+    exit $LASTEXITCODE
+  color: "#c49816"

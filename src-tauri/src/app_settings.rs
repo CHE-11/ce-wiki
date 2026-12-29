@@ -4351,7 +4351,7 @@ mod tests {
     }
 
     #[test]
-    fn knowledge_tab_sizes_default_independently_and_preserve_existing_tabs() {
+    fn legacy_vault_tab_sizes_default_independently_and_preserve_existing_tabs() {
         let legacy: super::PortableFile = serde_json::from_str(
             r#"{"tabStyle":{"width":144,"textSize":16,"showTitle":false}}"#,
         ).unwrap();

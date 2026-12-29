@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ce-wiki": {
+      "command": "node",
+      "args": ["mcp/dev-server.mjs"]
+    }
+  }
+}

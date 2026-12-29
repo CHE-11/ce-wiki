@@ -1,4 +1,4 @@
-const APP_PORTS = new Set([1421, 1432]);
+const APP_PORTS = new Set([1435, 1436]);
 const BLOCKED_HOSTS = new Set(["tauri.localhost", "ipc.localhost", "asset.localhost"]);
 
 function hasScheme(value: string) {

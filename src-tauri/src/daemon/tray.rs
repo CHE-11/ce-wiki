@@ -6,14 +6,13 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 pub const TOOLTIP: &str = "ce-wiki daemon";
 pub const KILL: &str = "Kill daemon";
 pub const FROM_TRAY: &str = "--from-tray";
-const MODES: [(&str, &str); 1] = [("Open ce-wiki", "knowledge")];
 /// Keeps the icon's place in the tray when Windows can tell one signed build from the next.
 const GUID: u128 = 0xdc1922e5ed114d77a501ee07e2513ab5;
 const ICON_PNG: &[u8] = include_bytes!("../../icons/32x32.png");
 
 pub struct Tray {
     _icon: TrayIcon,
-    modes: Vec<(tray_icon::menu::MenuId, &'static str)>,
+    open: tray_icon::menu::MenuId,
     kill: tray_icon::menu::MenuId,
 }
 
@@ -32,8 +31,7 @@ impl Tray {
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             if event.id == self.kill {
                 kill = true;
-            } else if let Some((_, mode)) = self.modes.iter().find(|(id, _)| *id == event.id) {
-                let mode = *mode;
+            } else if event.id == self.open {
                 // Reap the launcher without blocking the daemon's message pump.
                 std::thread::spawn(move || {
                     let result = std::env::var_os(super::launch::WINDOW_EXE)
@@ -44,7 +42,7 @@ impl Tray {
                             .arg(FROM_TRAY)
                             .status());
                     if let Err(error) = result {
-                        eprintln!("Cannot open {mode} mode: {error}");
+                        eprintln!("Cannot open ce-wiki: {error}");
                     }
                 });
             }
@@ -57,12 +55,8 @@ fn build() -> Result<Tray, String> {
     let (rgba, width, height) = icon_rgba()?;
     let icon = Icon::from_rgba(rgba, width, height).map_err(|error| error.to_string())?;
     let menu = Menu::new();
-    let mut modes = Vec::new();
-    for (label, mode) in MODES {
-        let item = MenuItem::new(label, true, None);
-        menu.append(&item).map_err(|error| error.to_string())?;
-        modes.push((item.id().clone(), mode));
-    }
+    let open = MenuItem::new("Open ce-wiki", true, None);
+    menu.append(&open).map_err(|error| error.to_string())?;
     menu.append(&PredefinedMenuItem::separator()).map_err(|error| error.to_string())?;
     let kill = MenuItem::new(KILL, true, None);
     menu.append(&kill).map_err(|error| error.to_string())?;
@@ -75,7 +69,7 @@ fn build() -> Result<Tray, String> {
         .with_guid(GUID)
         .build()
         .map_err(|error| error.to_string())?;
-    Ok(Tray { _icon: tray, modes, kill: kill.id().clone() })
+    Ok(Tray { _icon: tray, open: open.id().clone(), kill: kill.id().clone() })
 }
 
 fn icon_rgba() -> Result<(Vec<u8>, u32, u32), String> {
