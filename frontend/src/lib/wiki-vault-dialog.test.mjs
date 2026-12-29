@@ -160,20 +160,38 @@ test("Live Preview and Reading use the note font size at the current app zoom", 
   }
 });
 
-test("wiki settings show the current vault name, full path and open action together", async () => {
+test("vault settings mark the current folder once and offer other recent folders by path", async () => {
+  const runtime = await import("react/jsx-runtime");
+  const actions = new Map();
   const SettingsDialog = await component("SettingsDialog", {
+    "react/jsx-runtime": { ...runtime, jsxs(type, props, key) {
+      if (type === "button") actions.set(props.id, props.onClick);
+      return runtime.jsxs(type, props, key);
+    } },
     "../Dialogs/Dialog": { Dialog: ({ children }) => children },
     "@/lib/appearance": { THEMES: [], readAppearance: () => ({}) },
     "./settings": await import("../components/Wiki/settings.ts"),
   });
   for (const vaultPath of ["C:\\Notes\\Field Notes", "/home/me/" + "a".repeat(100) + "/Field Notes"]) {
-    const html = renderToStaticMarkup(createElement(SettingsDialog, { open: true, vaultPath }));
+    const recentVaults = ["/other/Field Notes", vaultPath + "/", "/home/me/Work"];
+    const selected = [];
+    const html = renderToStaticMarkup(createElement(SettingsDialog, {
+      open: true, vaultPath, recentVaults, onOpenVault: path => selected.push(path),
+    }));
     assert.match(html, /id="wiki-settings-vault-name"[^>]*>Field Notes</);
     assert.ok(html.includes(">" + vaultPath + "</p>"));
-    assert.match(html, /id="wiki-open-vault"/);
+    assert.match(html, />Add vault<.*>Recent vaults</);
+    assert.match(html, /id="wiki-settings-current-vault"[^>]*aria-current="true"/);
+    assert.match(html, />Current</);
+    assert.equal(html.split(vaultPath).length, 2);
+    assert.match(html, />\/other\/Field Notes<.*>\/home\/me\/Work</);
     assert.match(html, /id="wiki-settings-tab-app"/);
     assert.match(html, /id="wiki-settings-tab-modules"/);
     assert.match(html, /id="wiki-settings-tab-shortcuts"/);
+    actions.get("wiki-open-vault")({ type: "click" });
+    actions.get("wiki-settings-recent-vault-0")();
+    actions.get("wiki-settings-recent-vault-1")();
+    assert.deepEqual(selected, [undefined, "/other/Field Notes", "/home/me/Work"]);
   }
 });
 

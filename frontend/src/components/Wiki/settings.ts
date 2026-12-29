@@ -33,7 +33,7 @@ export const wikiSettingsSections = [
     id: "vault",
     title: "Vault",
     fields: [
-      { id: "open-vault", key: "openVault", label: "Open vault", action: true, keywords: "current name folder path location" },
+      { id: "open-vault", key: "openVault", label: "Add vault", action: true, keywords: "open switch recent vaults current name folder path location" },
     ],
   },
   {

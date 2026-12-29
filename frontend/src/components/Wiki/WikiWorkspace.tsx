@@ -1859,15 +1859,17 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       <SettingsDialog
         open={settingsOpen && visible}
         vaultPath={explorerRoot}
+        recentVaults={recentVaults}
         settings={settings}
         rails={rails}
         onToggleIcon={toggleRailIcon}
         onMoveItem={(item, side, index, band) => setRails(current => moveWikiRailItem(current, item, side, index, band, "all"))}
         onChange={persistSettings}
         onClose={() => setSettingsOpen(false)}
-        onOpenVault={() => {
+        onOpenVault={recentPath => {
           setSettingsOpen(false);
-          void openVault();
+          if (recentPath) void openRecentVault(recentPath);
+          else void openVault();
         }}
       />
       <PromptDialog

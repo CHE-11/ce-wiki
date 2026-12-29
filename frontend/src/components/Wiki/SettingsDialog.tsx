@@ -1,10 +1,11 @@
-import { Blocks, Code2, Folder, FolderOpen, Keyboard, Link2, Monitor, Moon, Palette, RotateCcw, Save, Search, Sun, X } from "lucide-react";
+import { Blocks, Code2, Folder, FolderOpen, FolderPlus, Keyboard, Link2, Monitor, Moon, Palette, RotateCcw, Save, Search, Sun, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { COLOR_MODE_OPTIONS, THEMES, normalizeTheme, publishAppearance, readAppearance } from "@/lib/appearance";
 import { patchAppSettings } from "@/lib/git-client";
 import { folderPathColor } from "@/lib/tree-style";
 import { scaleByZoom, scaledPx, useZoomLevel } from "@/lib/zoom";
 import { cn } from "@/lib/cn";
+import { sameProject } from "@/lib/paths";
 import { vaultName } from "@/lib/recent-vaults";
 import { DEFAULT_VAULT_SETTINGS, type VaultSettings } from "@/lib/wiki-vault";
 import { Dialog } from "../Dialogs/Dialog";
@@ -23,9 +24,10 @@ const buttonClass = "rounded px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800 h
 type Props = ModuleSettingsProps & {
   open: boolean;
   vaultPath: string;
+  recentVaults: string[];
   settings: VaultSettings;
   onChange: (settings: VaultSettings) => void;
-  onOpenVault: () => void;
+  onOpenVault: (recentPath?: string) => void;
   onClose: () => void;
 };
 
@@ -203,7 +205,39 @@ function SettingRow({ field, settings, onChange }: Pick<Props, "settings" | "onC
   );
 }
 
-function SettingsForm({ vaultPath, settings, onChange, onOpenVault, ...railProps }: Omit<Props, "open" | "onClose">) {
+function VaultList({ label, vaultPath, recentVaults, onOpenVault }: Pick<Props, "vaultPath" | "recentVaults" | "onOpenVault"> & { label: string }) {
+  return (
+    <div className="pt-2">
+      <button id="wiki-open-vault" type="button" onClick={() => onOpenVault()}
+        className={cn(buttonClass, "inline-flex h-8 items-center gap-2 rounded-md border border-zinc-700 px-3 font-medium")}>
+        <FolderPlus id="wiki-open-vault-icon" size={14} aria-hidden="true" />
+        <span id="wiki-open-vault-label">{label}</span>
+      </button>
+      <h4 id="wiki-settings-recent-heading" className="mt-5 mb-2 text-xs font-medium text-zinc-400">Recent vaults</h4>
+      <ul aria-labelledby="wiki-settings-recent-heading" className="space-y-1">
+        <li id="wiki-settings-current-vault" aria-current="true"
+          className="flex flex-wrap items-center gap-2 rounded-md bg-sky-500/10 px-3 py-2 ring-1 ring-inset ring-sky-500/30">
+          <div id="wiki-settings-vault-details" className="min-w-0 flex-[1_1_12rem] select-text">
+            <p id="wiki-settings-vault-name" className="text-sm font-medium wrap-anywhere text-zinc-100">{vaultName(vaultPath)}</p>
+            <p id="wiki-settings-vault-path" className="mt-1 text-xs wrap-anywhere text-zinc-400">{vaultPath}</p>
+          </div>
+          <span className="rounded bg-sky-500/15 px-2 py-0.5 text-xs font-medium text-sky-300">Current</span>
+        </li>
+        {recentVaults.filter(path => !sameProject(path, vaultPath)).map((path, index) => (
+          <li key={path}>
+            <button id={"wiki-settings-recent-vault-" + index} type="button" onClick={() => onOpenVault(path)}
+              className={cn(buttonClass, "block w-full rounded-md px-3 py-2 text-left wrap-anywhere")}>
+              <span className="block text-sm font-medium">{vaultName(path)}</span>
+              <span className="mt-1 block text-xs text-zinc-400">{path}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function SettingsForm({ vaultPath, recentVaults, settings, onChange, onOpenVault, ...railProps }: Omit<Props, "open" | "onClose">) {
   const [active, setActive] = useState<SettingsSection["id"]>(wikiSettingsSections[0].id);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
@@ -342,22 +376,8 @@ function SettingsForm({ vaultPath, settings, onChange, onOpenVault, ...railProps
                   ) : field.key === "checkUpdates" ? (
                     <AppUpdates key={field.key} label={field.label} />
                   ) : "action" in field ? (
-                    <div id="wiki-settings-current-vault" key={field.key}
-                      className="flex flex-wrap items-center gap-3 py-3">
-                      <div id="wiki-settings-vault-details" className="min-w-0 flex-[1_1_14rem] select-text">
-                        <p id="wiki-settings-vault-name" className="text-sm font-medium wrap-anywhere text-zinc-100">
-                          {vaultName(vaultPath)}
-                        </p>
-                        <p id="wiki-settings-vault-path" className="mt-1 text-xs wrap-anywhere text-zinc-400">
-                          {vaultPath}
-                        </p>
-                      </div>
-                      <button id="wiki-open-vault" type="button" onClick={onOpenVault}
-                        className={cn(buttonClass, "inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-zinc-700 px-3 font-medium")}>
-                        <FolderOpen id="wiki-open-vault-icon" size={14} aria-hidden="true" />
-                        <span id="wiki-open-vault-label">{field.label}</span>
-                      </button>
-                    </div>
+                    <VaultList key={field.key} label={field.label} vaultPath={vaultPath}
+                      recentVaults={recentVaults} onOpenVault={onOpenVault} />
                   ) : "app" in field ? (
                     <AppSettingRow key={field.key} field={field} appearance={appearance} onChange={changeAppearance} />
                   ) : (
