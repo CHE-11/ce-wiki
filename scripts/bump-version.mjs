@@ -39,6 +39,7 @@ const next = `${major}.${minor}.${patch}`;
 pkg.version = next;
 const newline = source.endsWith("\n") ? "\n" : "";
 writeFileSync(packagePath, `${JSON.stringify(pkg, null, 2)}${newline}`);
+setJsonVersion(join(root, "frontend", "package.json"), next);
 setJsonVersion(join(root, "src-tauri", "tauri.conf.json"), next);
 setCargoPackageVersion(join(root, "src-tauri", "Cargo.toml"), next);
 console.log(`${pkg.name} ${current} → ${next}`);
