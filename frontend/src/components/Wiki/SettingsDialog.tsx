@@ -28,6 +28,7 @@ type Props = ModuleSettingsProps & {
   settings: VaultSettings;
   onChange: (settings: VaultSettings) => void;
   onOpenVault: (recentPath?: string) => void;
+  prepareUpdate: () => Promise<void>;
   onClose: () => void;
 };
 
@@ -237,7 +238,7 @@ function VaultList({ label, vaultPath, recentVaults, onOpenVault }: Pick<Props, 
   );
 }
 
-function SettingsForm({ vaultPath, recentVaults, settings, onChange, onOpenVault, ...railProps }: Omit<Props, "open" | "onClose">) {
+function SettingsForm({ vaultPath, recentVaults, settings, onChange, onOpenVault, prepareUpdate, ...railProps }: Omit<Props, "open" | "onClose">) {
   const [active, setActive] = useState<SettingsSection["id"]>(wikiSettingsSections[0].id);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
@@ -374,7 +375,7 @@ function SettingsForm({ vaultPath, recentVaults, settings, onChange, onOpenVault
                     <ModuleSettings key={field.key} {...railProps} items={modules}
                       onShowAll={() => { setActive("modules"); setQuery(""); }} />
                   ) : field.key === "checkUpdates" ? (
-                    <AppUpdates key={field.key} label={field.label} />
+                    <AppUpdates key={field.key} label={field.label} prepareUpdate={prepareUpdate} autoCheck={!searching} />
                   ) : "action" in field ? (
                     <VaultList key={field.key} label={field.label} vaultPath={vaultPath}
                       recentVaults={recentVaults} onOpenVault={onOpenVault} />

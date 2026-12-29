@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   AgentModelGroup,
   AppSettings,
@@ -37,10 +37,28 @@ export function appSettings() {
   return invoke<AppSettings>("app_settings");
 }
 
-export async function checkAppUpdate() {
-  if (import.meta.env.DEV) throw new Error("Check for updates from an installed build of ce-wiki.");
+export const appUpdatesEnabled = !import.meta.env.DEV;
+
+function requireAppUpdates() {
+  if (!appUpdatesEnabled) throw new Error("Check for updates from an installed build of ce-wiki.");
   if (!navigator.onLine) throw new Error("You’re offline. Connect to the internet and try again.");
+}
+
+export async function checkAppUpdate() {
+  requireAppUpdates();
   return invoke<string | null>("check_app_update");
+}
+
+export async function installAppUpdate(version: string, onProgress: (percent: number) => void) {
+  requireAppUpdates();
+  const progress = new Channel<number>();
+  progress.onmessage = onProgress;
+  try {
+    await invoke<void>("install_app_update", { version, progress });
+  } finally {
+    // A queued progress event must not reopen the dialog after a failed install.
+    progress.onmessage = () => {};
+  }
 }
 
 export function themeCss() {

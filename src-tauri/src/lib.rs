@@ -135,8 +135,7 @@ mod test_daemon_boot {
 
 mod windows;
 
-#[tauri::command]
-async fn check_app_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn available_update(app: &tauri::AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
     use tauri_plugin_updater::UpdaterExt;
 
     let updater = app
@@ -144,11 +143,53 @@ async fn check_app_update(app: tauri::AppHandle) -> Result<Option<String>, Strin
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|error| error.to_string())?;
-    updater
-        .check()
-        .await
-        .map(|update| update.map(|release| release.version))
-        .map_err(|error| error.to_string())
+    updater.check().await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn check_app_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(available_update(&app).await?.map(|release| release.version))
+}
+
+#[tauri::command]
+async fn install_app_update(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    version: String,
+    progress: tauri::ipc::Channel<u8>,
+) -> Result<(), String> {
+    if cfg!(debug_assertions) || !windows::is_wiki(window.label()) {
+        return Err("Install updates from an installed build of ce-wiki.".into());
+    }
+    // The installer exits the entire process, including other vault windows.
+    let check_windows = || {
+        if app.windows().keys().any(|label| windows::is_wiki(label) && label != window.label()) {
+            return Err("Close other ce-wiki windows before updating.".to_string());
+        }
+        Ok(())
+    };
+    check_windows()?;
+    let mut update = available_update(&app).await?
+        .filter(|release| release.version == version)
+        .ok_or("The available release changed. Check for updates again.")?;
+    update.timeout = Some(std::time::Duration::from_secs(300));
+    let mut downloaded = 0_u64;
+    let mut last = 0;
+    let bytes = update.download(|chunk, total| {
+        downloaded += chunk as u64;
+        if let Some(size) = total.filter(|size| *size > 0) {
+            let percent = (downloaded * 100 / size).min(99) as u8;
+            if percent > last {
+                last = percent;
+                let _ = progress.send(percent);
+            }
+        }
+    }, || {}).await.map_err(|error| error.to_string())?;
+    check_windows()?;
+    progress.send(100).map_err(|error| error.to_string())?;
+    // Windows exits into the installer, which restarts the app by default.
+    update.install(bytes).map_err(|error| error.to_string())?;
+    app.restart()
 }
 
 #[tauri::command]
@@ -821,6 +862,7 @@ pub fn run() {
             dev_feedback::dev_feedback_push,
             app_settings,
             check_app_update,
+            install_app_update,
             theme_css,
             patch_app_settings,
             workspace_state,

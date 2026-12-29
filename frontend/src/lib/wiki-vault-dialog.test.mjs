@@ -195,27 +195,42 @@ test("vault settings mark the current folder once and offer other recent folders
   }
 });
 
-test("App update checks ignore duplicate requests and replace previous results on retry", async () => {
-  let resolve, calls = 0, check;
+test("App updates install the checked version once, show progress and allow retry", async () => {
+  let resolve, calls = 0, check, install, failInstall;
+  let dirty = true;
+  const installs = [];
   const { createStore } = await import("zustand/vanilla");
   const runtime = await import("react/jsx-runtime");
   const AppUpdates = await component("AppUpdates", {
     "react/jsx-runtime": { ...runtime, jsxs(type, props, key) {
       if (props.id === "wiki-settings-check-updates") check = props.onClick;
+      if (props.id === "wiki-settings-install-update") install = props.onClick;
       return runtime.jsxs(type, props, key);
     } },
     zustand: { create: init => {
       const store = createStore(init);
       return Object.assign(() => store.getState(), store);
     } },
-    "@/lib/git-client": { checkAppUpdate: () => {
-      calls++;
-      if (calls === 1) return new Promise(done => { resolve = done; });
-      if (calls === 2) throw new Error("Offline");
-      return null;
-    } },
+    "@/lib/git-client": {
+      checkAppUpdate: () => {
+        calls++;
+        if (calls === 1) return new Promise(done => { resolve = done; });
+        if (calls === 2) throw new Error("Offline");
+        if (calls === 4) return "1.2.4";
+        return null;
+      },
+      installAppUpdate: (version, progress) => {
+        installs.push(version);
+        if (installs.length === 2) return progress(100);
+        progress(42);
+        return new Promise((_, reject) => { failInstall = reject; });
+      },
+    },
   });
-  const render = () => renderToStaticMarkup(createElement(AppUpdates, { label: "Check for updates" }));
+  const render = () => renderToStaticMarkup(createElement(AppUpdates, {
+    label: "Check for updates",
+    prepareUpdate: async () => { if (dirty) throw new Error("Save your notes first."); },
+  }));
   assert.match(render(), /Check for updates/);
   const pending = check();
   await check();
@@ -225,12 +240,33 @@ test("App update checks ignore duplicate requests and replace previous results o
   await pending;
   assert.match(render(), /Update available \(v1\.2\.3\)/);
   assert.match(render(), /View release/);
+  assert.match(render(), /Update and restart/);
+  await install();
+  assert.match(render(), /Save your notes first/);
+  assert.deepEqual(installs, []);
+  dirty = false;
+  const updating = install();
+  await install();
+  await check();
+  assert.equal(calls, 1);
+  assert.deepEqual(installs, ["v1.2.3"]);
+  assert.match(render(), /42%/);
+  failInstall(new Error("Download failed"));
+  await updating;
+  assert.match(render(), /Download failed/);
+  assert.doesNotMatch(render(), /42%|disabled=""/);
   await check();
   assert.match(render(), /Check failed\. Offline/);
-  assert.doesNotMatch(render(), /View release/);
+  assert.doesNotMatch(render(), /View release|Update and restart|Download failed/);
   await check();
   assert.match(render(), /Up to date/);
   assert.doesNotMatch(render(), /Offline|disabled=""/);
+  await check();
+  assert.match(render(), /Update available \(v1\.2\.4\)/);
+  await install();
+  assert.deepEqual(installs, ["v1.2.3", "1.2.4"]);
+  assert.match(render(), /Installing update…/);
+  assert.doesNotMatch(render(), /Download failed/);
 });
 
 test("Modules lists every rail icon, including hidden entries and the fixed Settings action", async () => {

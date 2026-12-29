@@ -5,6 +5,7 @@ import { Eye, EyeOff, FilePlus2, Search, Command, X } from "lucide-react";
 import { confirm, open as openFolder } from "@tauri-apps/plugin-dialog";
 import { type MoveOpenFiles, fileName, joinPath, movedPaths, projectKey, relativeTo, removedPaths } from "@/lib/paths";
 import { pickedFolderPath } from "@/lib/tree";
+import { flushWorkspaceState } from "@/lib/workspace-state";
 import { acquireProjectWatch } from "@/lib/project-watch";
 import { createFolder, deleteProjectPath, foldersPresent, indexedFiles, indexProject, renameProjectPath } from "@/lib/workbench-client";
 import { readRecentVaults, rememberVault, vaultName } from "@/lib/recent-vaults";
@@ -777,9 +778,22 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       return false;
     }
     if (docsRef.current.some(isNoteDirty) && !await confirm("Discard unsaved changes to your notes?")) return false;
+    await flushVaultWrites();
+    return true;
+  }
+
+  async function flushVaultWrites() {
     flushLayout.current?.();
     await Promise.all([workspaceWrites.current.pending, settingsWrites.current.pending]);
-    return true;
+  }
+
+  async function prepareUpdate() {
+    if (fileChange.current.running || docsRef.current.some(doc => doc.saving)) {
+      throw new Error("Wait for notes to finish saving, then try again.");
+    }
+    if (docsRef.current.some(isNoteDirty)) throw new Error("Save your notes before updating.");
+    await flushVaultWrites();
+    await flushWorkspaceState();
   }
 
   async function openRecentVault(path: string) {
@@ -1865,6 +1879,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         onToggleIcon={toggleRailIcon}
         onMoveItem={(item, side, index, band) => setRails(current => moveWikiRailItem(current, item, side, index, band, "all"))}
         onChange={persistSettings}
+        prepareUpdate={prepareUpdate}
         onClose={() => setSettingsOpen(false)}
         onOpenVault={recentPath => {
           setSettingsOpen(false);
