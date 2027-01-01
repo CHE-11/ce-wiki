@@ -17,8 +17,10 @@ export type ModuleSettingsProps = {
 
 const positions = [
   { side: "left", band: "top", label: "Left / top" },
+  { side: "left", band: "center", label: "Left / center" },
   { side: "left", band: "bottom", label: "Left / bottom" },
   { side: "right", band: "top", label: "Right / top" },
+  { side: "right", band: "center", label: "Right / center" },
   { side: "right", band: "bottom", label: "Right / bottom" },
 ] as const;
 const entries: WikiRailEntry[] = [...WIKI_RAIL_ITEMS, "settings"];
@@ -46,8 +48,8 @@ export function ModuleSettings({ rails, items, onToggleIcon, onMoveItem, onShowA
   const cancelDrag = useRef<(() => void) | null>(null);
   useEffect(() => () => cancelDrag.current?.(), [filtered]);
   const bands = {
-    left: wikiRailBands(rails.left.order, rails.left.topCount),
-    right: wikiRailBands(rails.right.order, rails.right.topCount),
+    left: wikiRailBands(rails.left.order, rails.left.topCount, rails.left.centerCount),
+    right: wikiRailBands(rails.right.order, rails.right.topCount, rails.right.centerCount),
   };
 
   const rows = positions.flatMap(position =>

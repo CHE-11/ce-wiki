@@ -77,10 +77,10 @@ test("Add vault and recent vaults are available from the Vault section and setti
 
 test("wiki appearance is separate from note and source editing", () => {
   const keys = id => visibleWikiSettings(id, "")[0].fields.map(field => field.key);
-  assert.deepEqual(keys("appearance"), ["theme", "colorMode", "fontFamily", "sidebarFontSize", "sidebarRowHeight", "coloredFolders",
+  assert.deepEqual(keys("appearance"), ["theme", "colorMode", "fontFamily", "sidebarFontSize", "sidebarRowHeight", "coloredFolders", "folderBackgroundColors", "folderLines",
     "tabFontSize", "tabHeight", "tabMaxWidth", "liveMaxWidth", "previewMaxWidth", "sourceMaxWidth", "splitMaxWidth"]);
   assert.deepEqual(keys("editor"), [
-    "defaultView", "fontSize", "showFrontmatter", "foldHeadings", "showProperties",
+    "defaultView", "fontSize", "showFrontmatter", "foldHeadings", "showProperties", "excludeFileReferences",
     "editorFontSize", "tabSize", "wordWrap", "showLineNumbers", "minimap", "insertSpaces",
   ]);
 });
@@ -114,18 +114,22 @@ test("vault appearance preserves old note preferences and excludes the shared ap
   assert.equal(old.sidebarFontSize, 13);
   assert.equal(old.sidebarRowHeight, 22);
   assert.equal(old.coloredFolders, false);
-  const custom = { ...old, fontFamily: "serif", sidebarFontSize: 16, sidebarRowHeight: 32, coloredFolders: true };
+  assert.equal(old.folderBackgroundColors, false);
+  assert.equal(old.folderLines, false);
+  const custom = { ...old, fontFamily: "serif", sidebarFontSize: 16, sidebarRowHeight: 32, coloredFolders: true, folderBackgroundColors: true, folderLines: true };
   const saved = serializeVaultFile({ ...custom, theme: "nord", colorMode: "dark" });
   assert.deepEqual(parseVaultSettings(JSON.parse(saved)), custom);
   assert.equal(custom.defaultView, "split");
   assert.equal(custom.fontSize, 16);
   assert.equal(custom.showFrontmatter, true);
-  const invalid = parseVaultSettings({ fontFamily: "unknown", sidebarFontSize: 80, sidebarRowHeight: 1, coloredFolders: "false" });
+  const invalid = parseVaultSettings({ fontFamily: "unknown", sidebarFontSize: 80, sidebarRowHeight: 1, coloredFolders: "false", folderBackgroundColors: "true", folderLines: "true" });
   assert.equal(invalid.fontFamily, "default");
   assert.equal(invalid.sidebarFontSize, 18);
   assert.equal(invalid.sidebarRowHeight, 14);
   assert.equal(wikiSidebarMetrics(invalid).rowHeight, 22);
   assert.equal(invalid.coloredFolders, false);
+  assert.equal(invalid.folderBackgroundColors, false);
+  assert.equal(invalid.folderLines, false);
 });
 
 test("compact sidebar rows return after increasing and reducing the font size", () => {
@@ -138,6 +142,12 @@ test("compact sidebar rows return after increasing and reducing the font size", 
   const restored = parseVaultSettings(JSON.parse(serializeVaultFile(larger)));
   assert.deepEqual(wikiSidebarMetrics({ ...restored, sidebarFontSize: 10 }), wikiSidebarMetrics(compact));
   assert.equal(wikiSidebarMetrics({ ...compact, sidebarRowHeight: 32 }).rowHeight, 32);
+});
+
+test("the explorer follows the active file by default and remembers when disabled", () => {
+  assert.equal(parseVaultSettings({}).autoReveal, true);
+  const settings = parseVaultSettings({ autoReveal: false });
+  assert.equal(parseVaultSettings(JSON.parse(serializeVaultFile(settings))).autoReveal, false);
 });
 
 test("vaults hide only the configured explorer paths by default and preserve overrides", () => {
@@ -352,7 +362,7 @@ test("Recovery replaces the active History tab without moving other rail items",
   });
   assert.equal(workspace.rightPanelView, "recovery");
   assert.deepEqual(wikiRailBands(workspace.rightOrder, workspace.rightTopCount), {
-    top: ["chat", "search", ...notePanels], bottom: ["broken", "orphans", "trash", "recovery"],
+    top: ["fileInfo", "chat", "search", ...notePanels], center: [], bottom: ["broken", "orphans", "trash", "recovery"],
   });
   assert.deepEqual(parseVaultWorkspace(workspace), workspace);
 });
@@ -373,7 +383,7 @@ test("note panels toggle independently and restore the old inspector when it was
     rightOpen: true, rightView: "outline", rightWidth: 280, rightPanelOpen: false, rightPanelView: "search",
   };
   const restored = parseVaultWorkspace(legacy);
-  assert.deepEqual(wikiRailBands(restored.rightOrder, restored.rightTopCount).top, ["chat", "search", ...notePanels]);
+  assert.deepEqual(wikiRailBands(restored.rightOrder, restored.rightTopCount).top, ["fileInfo", "chat", "search", ...notePanels]);
   assert.equal(restored.rightPanelOpen, true);
   assert.equal(restored.rightPanelView, "outline");
   assert.equal(restored.rightPanelWidth, 280);
@@ -386,7 +396,7 @@ test("note panels toggle independently and restore the old inspector when it was
     left: { open: true, active: "files", order: restored.leftOrder, topCount: restored.leftTopCount },
     right: { open: true, active: "outline", order: restored.rightOrder, topCount: restored.rightTopCount },
   };
-  for (const view of notePanels) {
+  for (const view of ["fileInfo", ...notePanels]) {
     assert.equal(isWikiPanelView(view), true);
     rails = toggleWikiRailPanel(rails, view);
     assert.equal(rails.right.active, view);
@@ -401,7 +411,7 @@ test("wiki rail defaults place Trash and Recovery below Broken links and Orphans
   const workspace = parseVaultWorkspace({});
   const leftBands = wikiRailBands(workspace.leftOrder, workspace.leftTopCount);
   const rightBands = wikiRailBands(workspace.rightOrder, workspace.rightTopCount);
-  assert.deepEqual(rightBands.top, ["search", "chat", ...notePanels]);
+  assert.deepEqual(rightBands.top, ["fileInfo", "search", "chat", ...notePanels]);
   assert.deepEqual(rightBands.bottom, ["broken", "orphans", "trash", "recovery"]);
   assert.equal(workspace.leftOrder.includes("trash"), false);
   assert.equal(workspace.leftOrder.includes("recovery"), false);
@@ -450,7 +460,8 @@ test("saved rails discard Bases and Commands while preserving custom groups and 
   });
   assert.deepEqual(saved.leftOrder, ["files", "tags", "graph", "dataview"]);
   assert.deepEqual(wikiRailBands(saved.rightOrder, saved.rightTopCount), {
-    top: ["chat", "search", ...notePanels],
+    top: ["fileInfo", "chat", "search", ...notePanels],
+    center: [],
     bottom: ["orphans", "broken", "trash", "recovery"],
   });
   assert.equal(saved.rightPanelView, "chat");
@@ -471,7 +482,7 @@ test("saved rails drop retired items and move Search to the right once", () => {
   assert.deepEqual(left.top.slice(0, 2), ["files", "tags"]);
   assert.deepEqual(left.bottom, ["graph"]);
   for (const item of ["tasks", "newNote", "dailyNote", "search", "commands"]) assert.equal(saved.leftOrder.includes(item), false);
-  assert.deepEqual(wikiRailBands(saved.rightOrder, saved.rightTopCount), { top: ["search", "chat", ...notePanels], bottom: ["broken", "orphans", "trash", "recovery"] });
+  assert.deepEqual(wikiRailBands(saved.rightOrder, saved.rightTopCount), { top: ["fileInfo", "search", "chat", ...notePanels], center: [], bottom: ["broken", "orphans", "trash", "recovery"] });
   assert.equal(saved.leftView, "files");
   assert.equal(saved.rightPanelView, "chat");
   assert.deepEqual(parseVaultWorkspace(saved), saved);
@@ -490,6 +501,33 @@ test("vault workspaces remember hidden icons without removing their rail positio
   assert.deepEqual(restored.leftOrder, original.leftOrder);
   assert.deepEqual(restored.rightOrder, original.rightOrder);
   assert.deepEqual(parseVaultWorkspace({ hiddenRailItems: "graph" }).hiddenRailItems, []);
+});
+
+test("both center bands persist after crossing rails and moving around hidden icons", () => {
+  const initial = parseVaultWorkspace({});
+  let rails = {
+    hidden: ["tags"],
+    left: { order: initial.leftOrder, topCount: initial.leftTopCount, active: "files", open: true },
+    right: { order: initial.rightOrder, topCount: initial.rightTopCount, active: "fileInfo", open: true },
+  };
+  rails = moveWikiRailItem(rails, "tags", "left", 0, "center");
+  rails = moveWikiRailItem(rails, "fileInfo", "left", 0, "center");
+  rails = moveWikiRailItem(rails, "trash", "left", 0, "center");
+  rails = moveWikiRailItem(rails, "graph", "right", 0, "center");
+  assert.equal(rails.left.active, "trash");
+  const saved = parseVaultWorkspace({
+    ...initial,
+    leftOrder: rails.left.order, leftTopCount: rails.left.topCount, leftCenterCount: rails.left.centerCount,
+    rightOrder: rails.right.order, rightTopCount: rails.right.topCount, rightCenterCount: rails.right.centerCount,
+    hiddenRailItems: rails.hidden,
+  });
+  const restored = parseVaultWorkspace(JSON.parse(serializeVaultFile(saved)));
+  assert.deepEqual(restored, saved);
+  assert.deepEqual(wikiRailBands(saved.leftOrder, saved.leftTopCount, saved.leftCenterCount).center, ["tags", "trash", "fileInfo"]);
+  const right = wikiRailBands(saved.rightOrder, saved.rightTopCount, saved.rightCenterCount);
+  assert.deepEqual(right.center, ["graph"]);
+  assert.deepEqual(right.bottom, ["broken", "orphans", "recovery"]);
+  assert.equal(saved.rightOrder.includes("fileInfo"), false);
 });
 
 test("rail drops count visible icons while retaining hidden items in their bands", () => {
@@ -568,10 +606,10 @@ test("wiki rail items reorder within a band and move across bands and sides", ()
   rails = moveWikiRailItem(rails, "chat", "left", 0, "bottom");
   assert.deepEqual(wikiRailBands(rails.left.order, rails.left.topCount).bottom, ["chat"]);
   assert.equal(rails.left.active, "chat");
-  assert.equal(rails.right.active, "backlinks");
+  assert.equal(rails.right.active, "fileInfo");
 
   // Move last panel off right rail; right rail closes cleanly.
-  for (const view of notePanels) rails = moveWikiRailItem(rails, view, "left", 0, "bottom");
+  for (const view of ["fileInfo", ...notePanels]) rails = moveWikiRailItem(rails, view, "left", 0, "bottom");
   rails = moveWikiRailItem(rails, "trash", "left", 0, "bottom");
   rails = moveWikiRailItem(rails, "recovery", "left", 0, "bottom");
   rails = moveWikiRailItem(rails, "orphans", "left", 0, "bottom");

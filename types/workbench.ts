@@ -6,6 +6,7 @@ export interface TextFile {
   text: string;
   encoding: TextEncoding;
   eol: LineEnding;
+  createdMs?: number | null;
   mtimeMs: number;
   size: number;
   /** NUL bytes were found. `text` is empty. */

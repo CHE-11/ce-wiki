@@ -21,6 +21,7 @@ pub struct TextFile {
     pub encoding: String,
     /// `lf` or `crlf`.
     pub eol: String,
+    pub created_ms: Option<u64>,
     pub mtime_ms: u64,
     pub size: u64,
     pub binary: bool,
@@ -199,6 +200,9 @@ fn read_text(path: &Path) -> Result<TextFile, String> {
         text: String::new(),
         encoding: "utf-8".into(),
         eol: "lf".into(),
+        created_ms: meta.created().ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64),
         mtime_ms: mtime_ms(&meta),
         size: meta.len(),
         binary: false,

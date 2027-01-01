@@ -20,12 +20,13 @@ export function isVaultSession(name: string) {
 export type NoteView = "source" | "preview" | "live" | "split";
 export const WIKI_NOTE_PANELS = ["backlinks", "outline", "outgoing", "properties"] as const;
 type WikiNotePanel = typeof WIKI_NOTE_PANELS[number];
-export type WikiPanelView = "files" | "search" | "tags" | "dataview" | "broken" | "orphans" | "trash" | "recovery" | "chat" | WikiNotePanel;
+export type WikiPanelView = "fileInfo" | "files" | "search" | "tags" | "dataview" | "broken" | "orphans" | "trash" | "recovery" | "chat" | WikiNotePanel;
 export type WikiRailAction = "graph";
 export type WikiRailItem = WikiPanelView | WikiRailAction;
 export type WikiRailEntry = WikiRailItem | "settings";
 export type WikiRailSide = "left" | "right";
-export type WikiRailBand = "top" | "bottom";
+export const WIKI_RAIL_BANDS = ["top", "center", "bottom"] as const;
+export type WikiRailBand = typeof WIKI_RAIL_BANDS[number];
 export type WikiLeftView = WikiPanelView | "vault";
 export type WikiAutoSave = "off" | "afterDelay" | "onFocusChange";
 
@@ -36,9 +37,9 @@ export const DEFAULT_WIKI_LEFT_TOP: readonly WikiRailItem[] = [
   "dataview",
 ];
 export const DEFAULT_WIKI_LEFT_BOTTOM: readonly WikiRailItem[] = [];
-export const DEFAULT_WIKI_RIGHT_TOP: readonly WikiRailItem[] = ["search", "chat", ...WIKI_NOTE_PANELS];
+export const DEFAULT_WIKI_RIGHT_TOP: readonly WikiRailItem[] = ["fileInfo", "search", "chat", ...WIKI_NOTE_PANELS];
 export const DEFAULT_WIKI_RIGHT_BOTTOM: readonly WikiRailItem[] = ["broken", "orphans", "trash", "recovery"];
-export const WIKI_RAIL_VERSION = 4;
+export const WIKI_RAIL_VERSION = 5;
 
 export const WIKI_PANEL_VIEWS: readonly WikiPanelView[] = [
   "files",
@@ -50,6 +51,7 @@ export const WIKI_PANEL_VIEWS: readonly WikiPanelView[] = [
   "trash",
   "recovery",
   "chat",
+  "fileInfo",
   ...WIKI_NOTE_PANELS,
 ];
 
@@ -65,6 +67,7 @@ export type WikiRailSlot = {
   active: WikiPanelView | null;
   order: WikiRailItem[];
   topCount: number;
+  centerCount: number;
 };
 
 export type WikiRailState = {
@@ -81,6 +84,7 @@ export type VaultSettings = {
   defaultView: NoteView;
   shortcuts: Record<string, string>;
   newNoteFolder: string;
+  autoReveal: boolean;
   hideHiddenFiles: boolean;
   hiddenFileGlobs: string;
   attachmentFolder: string;
@@ -103,6 +107,8 @@ export type VaultSettings = {
   sidebarFontSize: number;
   sidebarRowHeight: number;
   coloredFolders: boolean;
+  folderBackgroundColors: boolean;
+  folderLines: boolean;
   tabFontSize: number;
   tabHeight: number;
   tabMaxWidth: number;
@@ -118,6 +124,7 @@ export type VaultSettings = {
   templatesFolder: string;
   trashFolder: string;
   showProperties: boolean;
+  excludeFileReferences: boolean;
   showAliases: boolean;
   hoverPreview: boolean;
   useTrash: boolean;
@@ -141,8 +148,10 @@ export type VaultWorkspace = {
   hiddenRailItems: WikiRailEntry[];
   leftOrder: WikiRailItem[];
   leftTopCount: number;
+  leftCenterCount: number;
   rightOrder: WikiRailItem[];
   rightTopCount: number;
+  rightCenterCount: number;
   rightPanelOpen: boolean;
   rightPanelView: WikiPanelView | null;
   rightPanelWidth: number;
@@ -161,6 +170,7 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   defaultView: "live",
   shortcuts: {},
   newNoteFolder: "",
+  autoReveal: true,
   hideHiddenFiles: true,
   hiddenFileGlobs: ".trash\n.obsidian",
   attachmentFolder: "attachments",
@@ -183,6 +193,8 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   sidebarFontSize: 13,
   sidebarRowHeight: 22,
   coloredFolders: false,
+  folderBackgroundColors: false,
+  folderLines: false,
   tabFontSize: 12,
   tabHeight: 36,
   tabMaxWidth: 192,
@@ -198,6 +210,7 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   templatesFolder: "Templates",
   trashFolder: ".ce-ade-vault/trash",
   showProperties: true,
+  excludeFileReferences: true,
   showAliases: true,
   hoverPreview: true,
   useTrash: true,
@@ -222,8 +235,10 @@ export const DEFAULT_VAULT_WORKSPACE: VaultWorkspace = {
   hiddenRailItems: [],
   leftOrder: [...DEFAULT_WIKI_LEFT_TOP, ...DEFAULT_WIKI_LEFT_BOTTOM],
   leftTopCount: DEFAULT_WIKI_LEFT_TOP.length,
+  leftCenterCount: 0,
   rightOrder: [...DEFAULT_WIKI_RIGHT_TOP, ...DEFAULT_WIKI_RIGHT_BOTTOM],
   rightTopCount: DEFAULT_WIKI_RIGHT_TOP.length,
+  rightCenterCount: 0,
   rightPanelOpen: true,
   rightPanelView: "chat",
   rightPanelWidth: 340,
@@ -269,16 +284,18 @@ export function isWikiRailItem(value: unknown): value is WikiRailItem {
   return typeof value === "string" && WIKI_RAIL_ITEMS.includes(value as WikiRailItem);
 }
 
-function clampTopCount(value: unknown, length: number) {
-  if (typeof value !== "number" || !Number.isFinite(value)) return length;
+function clampCount(value: unknown, length: number, fallback = length) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.max(0, Math.min(length, Math.round(value)));
 }
 
-export function wikiRailBands(order: readonly WikiRailItem[], topCount: number) {
-  const count = clampTopCount(topCount, order.length);
+export function wikiRailBands(order: readonly WikiRailItem[], topCount: number, centerCount = 0) {
+  const count = clampCount(topCount, order.length);
+  const end = count + clampCount(centerCount, order.length - count, 0);
   return {
     top: order.slice(0, count),
-    bottom: order.slice(count),
+    center: order.slice(count, end),
+    bottom: order.slice(end),
   };
 }
 
@@ -310,58 +327,44 @@ function activePanelFor(order: readonly WikiRailItem[], preferred: unknown): Wik
   return isWikiPanelView(preferred) && panels.includes(preferred) ? preferred : panels[0];
 }
 
-function readRailOrder(rawOrder: unknown, rawTopCount: unknown, fallback: readonly WikiRailItem[], fallbackTop: number) {
+function readRailOrder(rawOrder: unknown, rawTopCount: unknown, rawCenterCount: unknown, fallback: readonly WikiRailItem[], fallbackTop: number) {
   const source = Array.isArray(rawOrder) ? rawOrder : fallback;
-  const boundary = clampTopCount(Array.isArray(rawOrder) ? rawTopCount : fallbackTop, source.length);
+  const boundary = clampCount(Array.isArray(rawOrder) ? rawTopCount : fallbackTop, source.length);
+  const centerEnd = boundary + clampCount(rawCenterCount, source.length - boundary, 0);
   const order: WikiRailItem[] = [];
   let topCount = 0;
+  let centerCount = 0;
   for (const [index, entry] of source.entries()) {
     if (!isWikiRailItem(entry) || order.includes(entry)) continue;
     order.push(entry);
     if (index < boundary) topCount += 1;
+    else if (index < centerEnd) centerCount += 1;
   }
-  return { order, topCount };
+  return { order, topCount, centerCount };
 }
 
-function assignWikiRailItems(
-  leftOrder: readonly WikiRailItem[],
-  rightOrder: readonly WikiRailItem[],
-  leftTop: number,
-  rightTop: number,
-) {
-  const seen = new Set<WikiRailItem>();
-  const left: WikiRailItem[] = [];
-  const right: WikiRailItem[] = [];
-  let leftTopKept = 0;
-  let rightTopKept = 0;
-  for (const [index, item] of leftOrder.entries()) {
-    if (seen.has(item)) continue;
-    seen.add(item);
-    left.push(item);
-    if (index < leftTop) leftTopKept += 1;
+function assignWikiRailItems(leftRead: ReturnType<typeof readRailOrder>, rightRead: ReturnType<typeof readRailOrder>) {
+  const left = wikiRailBands(leftRead.order, leftRead.topCount, leftRead.centerCount);
+  const right = wikiRailBands(rightRead.order, rightRead.topCount, rightRead.centerCount);
+  // Left wins duplicates without moving the remaining right icons between bands.
+  for (const band of WIKI_RAIL_BANDS) {
+    right[band] = right[band].filter(item => !leftRead.order.includes(item));
   }
-  for (const [index, item] of rightOrder.entries()) {
-    if (seen.has(item)) continue;
-    seen.add(item);
-    right.push(item);
-    if (index < rightTop) rightTopKept += 1;
-  }
-  const extraLeftTop: WikiRailItem[] = [];
-  const extraRightTop: WikiRailItem[] = [];
   for (const item of WIKI_RAIL_ITEMS) {
-    if (seen.has(item)) continue;
-    if (DEFAULT_WIKI_LEFT_BOTTOM.includes(item)) left.push(item);
-    else if (DEFAULT_WIKI_LEFT_TOP.includes(item)) extraLeftTop.push(item);
-    else if (DEFAULT_WIKI_RIGHT_BOTTOM.includes(item)) right.push(item);
-    else extraRightTop.push(item);
+    if (leftRead.order.includes(item) || rightRead.order.includes(item)) continue;
+    if (item === "fileInfo") right.top.unshift(item);
+    else if (DEFAULT_WIKI_LEFT_BOTTOM.includes(item)) left.bottom.push(item);
+    else if (DEFAULT_WIKI_LEFT_TOP.includes(item)) left.top.push(item);
+    else if (DEFAULT_WIKI_RIGHT_BOTTOM.includes(item)) right.bottom.push(item);
+    else right.top.push(item);
   }
-  const lt = clampTopCount(leftTopKept, left.length);
-  const rt = clampTopCount(rightTopKept, right.length);
   return {
-    leftOrder: [...left.slice(0, lt), ...extraLeftTop, ...left.slice(lt)],
-    leftTopCount: lt + extraLeftTop.length,
-    rightOrder: [...right.slice(0, rt), ...extraRightTop, ...right.slice(rt)],
-    rightTopCount: rt + extraRightTop.length,
+    leftOrder: [...left.top, ...left.center, ...left.bottom],
+    leftTopCount: left.top.length,
+    leftCenterCount: left.center.length,
+    rightOrder: [...right.top, ...right.center, ...right.bottom],
+    rightTopCount: right.top.length,
+    rightCenterCount: right.center.length,
   };
 }
 
@@ -374,13 +377,13 @@ export function moveWikiRailItem(
   indexScope: "visible" | "all" = "visible",
 ): WikiRailState {
   const bands: Record<WikiRailSide, Record<WikiRailBand, WikiRailItem[]>> = {
-    left: wikiRailBands(rails.left.order, rails.left.topCount),
-    right: wikiRailBands(rails.right.order, rails.right.topCount),
+    left: wikiRailBands(rails.left.order, rails.left.topCount, rails.left.centerCount),
+    right: wikiRailBands(rails.right.order, rails.right.topCount, rails.right.centerCount),
   };
   let fromSide: WikiRailSide | null = null;
   let fromBand: WikiRailBand | null = null;
   for (const s of ["left", "right"] as const) {
-    for (const b of ["top", "bottom"] as const) {
+    for (const b of WIKI_RAIL_BANDS) {
       if (bands[s][b].includes(item)) {
         fromSide = s;
         fromBand = b;
@@ -406,17 +409,19 @@ export function moveWikiRailItem(
     const at = Math.max(0, Math.min(index ?? dest.length, dest.length));
     dest.splice(at, 0, item);
   }
-  const nextLeftOrder = [...bands.left.top, ...bands.left.bottom];
-  const nextRightOrder = [...bands.right.top, ...bands.right.bottom];
+  const nextLeftOrder = [...bands.left.top, ...bands.left.center, ...bands.left.bottom];
+  const nextRightOrder = [...bands.right.top, ...bands.right.center, ...bands.right.bottom];
   const nextLeft: WikiRailSlot = {
     ...rails.left,
     order: nextLeftOrder,
     topCount: bands.left.top.length,
+    centerCount: bands.left.center.length,
   };
   const nextRight: WikiRailSlot = {
     ...rails.right,
     order: nextRightOrder,
     topCount: bands.right.top.length,
+    centerCount: bands.right.center.length,
   };
   if (fromSide && fromSide !== side && isWikiPanelView(item)) {
     const source = fromSide === "left" ? nextLeft : nextRight;
@@ -475,6 +480,7 @@ export function parseVaultSettings(raw: unknown, legacyTabs?: LegacyVaultTabSize
     version: 1,
     defaultView: asView(data.defaultView, DEFAULT_VAULT_SETTINGS.defaultView),
     shortcuts: parseWikiShortcuts(data.shortcuts),
+    autoReveal: asBool(data.autoReveal, DEFAULT_VAULT_SETTINGS.autoReveal),
     hideHiddenFiles: asBool(data.hideHiddenFiles, DEFAULT_VAULT_SETTINGS.hideHiddenFiles),
     hiddenFileGlobs: asString(data.hiddenFileGlobs, DEFAULT_VAULT_SETTINGS.hiddenFileGlobs),
     newNoteFolder: slashPath(asString(data.newNoteFolder, DEFAULT_VAULT_SETTINGS.newNoteFolder)).replace(/^\/+|\/+$/g, ""),
@@ -499,6 +505,8 @@ export function parseVaultSettings(raw: unknown, legacyTabs?: LegacyVaultTabSize
     sidebarFontSize: Math.round(asNumber(data.sidebarFontSize, DEFAULT_VAULT_SETTINGS.sidebarFontSize, 10, 18)),
     sidebarRowHeight: Math.round(asNumber(data.sidebarRowHeight, DEFAULT_VAULT_SETTINGS.sidebarRowHeight, 14, 40)),
     coloredFolders: asBool(data.coloredFolders, DEFAULT_VAULT_SETTINGS.coloredFolders),
+    folderBackgroundColors: asBool(data.folderBackgroundColors, DEFAULT_VAULT_SETTINGS.folderBackgroundColors),
+    folderLines: asBool(data.folderLines, DEFAULT_VAULT_SETTINGS.folderLines),
     tabFontSize: Math.round(asNumber(data.tabFontSize ?? legacyTabs?.knowledgeFontSize, DEFAULT_VAULT_SETTINGS.tabFontSize, 10, 20)),
     tabHeight: Math.round(asNumber(data.tabHeight ?? legacyTabs?.knowledgeHeight, DEFAULT_VAULT_SETTINGS.tabHeight, 28, 60)),
     tabMaxWidth: Math.round(asNumber(data.tabMaxWidth ?? legacyTabs?.knowledgeMaxWidth, DEFAULT_VAULT_SETTINGS.tabMaxWidth, 96, 400)),
@@ -514,6 +522,7 @@ export function parseVaultSettings(raw: unknown, legacyTabs?: LegacyVaultTabSize
     templatesFolder: slashPath(asString(data.templatesFolder, DEFAULT_VAULT_SETTINGS.templatesFolder)).replace(/^\/+|\/+$/g, "") || "Templates",
     trashFolder: slashPath(asString(data.trashFolder, DEFAULT_VAULT_SETTINGS.trashFolder)).replace(/^\/+|\/+$/g, "") || ".ce-ade-vault/trash",
     showProperties: asBool(data.showProperties, DEFAULT_VAULT_SETTINGS.showProperties),
+    excludeFileReferences: asBool(data.excludeFileReferences, DEFAULT_VAULT_SETTINGS.excludeFileReferences),
     showAliases: asBool(data.showAliases, DEFAULT_VAULT_SETTINGS.showAliases),
     hoverPreview: asBool(data.hoverPreview, DEFAULT_VAULT_SETTINGS.hoverPreview),
     useTrash: asBool(data.useTrash, DEFAULT_VAULT_SETTINGS.useTrash),
@@ -557,8 +566,8 @@ export function parseVaultWorkspace(raw: unknown): VaultWorkspace {
   }
   const leftDefaultOrder = [...DEFAULT_WIKI_LEFT_TOP, ...DEFAULT_WIKI_LEFT_BOTTOM];
   const rightDefaultOrder = [...DEFAULT_WIKI_RIGHT_TOP, ...DEFAULT_WIKI_RIGHT_BOTTOM];
-  const leftRead = readRailOrder(data.leftOrder, data.leftTopCount, leftDefaultOrder, DEFAULT_WIKI_LEFT_TOP.length);
-  const rightRead = readRailOrder(data.rightOrder, data.rightTopCount, rightDefaultOrder, DEFAULT_WIKI_RIGHT_TOP.length);
+  const leftRead = readRailOrder(data.leftOrder, data.leftTopCount, data.leftCenterCount, leftDefaultOrder, DEFAULT_WIKI_LEFT_TOP.length);
+  const rightRead = readRailOrder(data.rightOrder, data.rightTopCount, data.rightCenterCount, rightDefaultOrder, DEFAULT_WIKI_RIGHT_TOP.length);
   const railVersion = asNumber(data.railVersion, 1, 1, WIKI_RAIL_VERSION);
   if (railVersion < 2) {
     const at = leftRead.order.indexOf("search");
@@ -582,7 +591,7 @@ export function parseVaultWorkspace(raw: unknown): VaultWorkspace {
     rightRead.order = rightDefaultOrder;
     rightRead.topCount = DEFAULT_WIKI_RIGHT_TOP.length;
   }
-  const assigned = assignWikiRailItems(leftRead.order, rightRead.order, leftRead.topCount, rightRead.topCount);
+  const assigned = assignWikiRailItems(leftRead, rightRead);
   const chatOpen = asBool(data.chatOpen, DEFAULT_VAULT_WORKSPACE.chatOpen);
   const chatWidth = asNumber(data.chatWidth, DEFAULT_VAULT_WORKSPACE.chatWidth, 260, 640);
   const leftPanels = wikiSidePanels(assigned.leftOrder);
@@ -594,7 +603,10 @@ export function parseVaultWorkspace(raw: unknown): VaultWorkspace {
   const restoreInspector = railVersion < 4 && data.rightOpen === true && !sidebarOpen;
   const notePanel = data.rightView === "history" ? "recovery" : WIKI_NOTE_PANELS.find(view => view === data.rightView) ?? "backlinks";
   const preferred = restoreInspector ? notePanel : data.rightPanelView ?? "chat";
-  const rightPanelView = activePanelFor(assigned.rightOrder, preferred === "history" ? "recovery" : preferred);
+  // When a panel was retired, prefer a surviving saved icon over newly added ones.
+  const requested = preferred === "history" ? "recovery" : preferred;
+  const rightPanelView = activePanelFor(assigned.rightOrder,
+    isWikiPanelView(requested) ? requested : rightRead.order.find(item => isWikiPanelView(item) && rightPanels.includes(item)));
   const rightPanelOpen = rightPanels.length > 0 && (restoreInspector || (sidebarOpen && data.rightPanelView !== "graph"));
   const rightPanelWidth = asNumber(restoreInspector ? data.rightWidth : data.rightPanelWidth, chatWidth, 220, 640);
   const leftOpen = leftPanels.length > 0 && asBool(data.leftOpen, true);
@@ -612,10 +624,7 @@ export function parseVaultWorkspace(raw: unknown): VaultWorkspace {
     hiddenRailItems: Array.isArray(data.hiddenRailItems)
       ? [...new Set(data.hiddenRailItems.filter((item): item is WikiRailEntry => item === "settings" || isWikiRailItem(item)))]
       : [],
-    leftOrder: assigned.leftOrder,
-    leftTopCount: assigned.leftTopCount,
-    rightOrder: assigned.rightOrder,
-    rightTopCount: assigned.rightTopCount,
+    ...assigned,
     rightPanelOpen,
     rightPanelView,
     rightPanelWidth,

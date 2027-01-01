@@ -2,8 +2,7 @@ import { VaultFiles } from "./VaultFiles";
 import { wikiMatches, wikiQuery, type WikiMatch } from "@/lib/wiki-completion";
 import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, ArrowRight, ClipboardPaste, Columns2, Copy, Eye, FileCode2, FilePenLine, Network, Pencil, Save, Scissors, Search, X, type LucideIcon } from "lucide-react";
-import { FileIcon } from "../Editor/FileIcon";
+import { ArrowLeft, ArrowRight, ClipboardPaste, Columns2, Copy, Eye, FileCode2, FilePenLine, Network, Pencil, Plus, Save, Scissors, Search, X, type LucideIcon } from "lucide-react";
 import { PdfPreview } from "../Editor/PdfPreview";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "../ContextMenu";
 import { Splitter } from "../Splitter";
@@ -27,12 +26,11 @@ import { startWikiTabGesture, useWikiStripDrop, useWikiTabDragging } from "@/lib
 import type { EditorSettings, StandaloneDocument } from "../../../../types/git";
 import type { NoteView, VaultSettings } from "@/lib/wiki-vault";
 import type { VaultNote } from "@/lib/wiki-index";
-import { isVaultNote } from "@/lib/wiki-links";
+import { isVaultNote, noteTitle, parseFrontmatter } from "@/lib/wiki-links";
 import { changedRange, insertNoteBlock, noteSelectionChanged, registerNoteEditor, type NoteRange } from "@/lib/wiki-editors";
 import { NoteActions } from "./NoteActions";
 import { NotePreview } from "./NotePreview";
 import { NoteProperties } from "./NoteProperties";
-import { parseFrontmatter } from "@/lib/wiki-links";
 import type { VaultNote as HoverNote } from "@/lib/wiki-index";
 
 export type NoteDocument = StandaloneDocument & {
@@ -356,6 +354,7 @@ export function NoteEditor({ paneId, doc, view, notes, heading, settings, root, 
   }, [split, paneId, doc.path]);
   const [menu, setMenu] = useState<{ x: number; y: number; source: boolean } | null>(null);
   const relative = root ? relativeTo(root, doc.path) : null;
+  const folders = relative?.split("/").slice(0, -1) ?? [];
   function runSource(action: string) {
     const editor = sourceRef.current;
     editor?.focus();
@@ -364,7 +363,7 @@ export function NoteEditor({ paneId, doc, view, notes, heading, settings, root, 
   return (
     <section
       id={"wiki-editor-" + paneId}
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      className="@container/editor flex min-h-0 min-w-0 flex-1 flex-col"
       onContextMenu={event => {
         if (event.target instanceof Element && event.target.closest(".monaco-editor")) return;
         event.preventDefault();
@@ -389,65 +388,78 @@ export function NoteEditor({ paneId, doc, view, notes, heading, settings, root, 
         if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
       }}
     >
-      <div id={"wiki-editor-actions-" + paneId} className="flex items-center gap-2 border-b border-zinc-800 px-3 py-1">
+      <div id={"wiki-editor-actions-" + paneId} className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 px-3 py-1.5 @[34rem]/editor:grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]">
         {(onBack || onForward) && (
           <div id={"wiki-nav-" + paneId} className="flex shrink-0 items-center gap-0.5">
             {onBack && <button id={"wiki-nav-back-" + paneId} type="button" title={navTitle("Back", "nav-back")} aria-label="Back" className={navButton} onClick={onBack}><ArrowLeft id={"wiki-nav-back-icon-" + paneId} size={14} aria-hidden="true" /></button>}
             {onForward && <button id={"wiki-nav-forward-" + paneId} type="button" title={navTitle("Forward", "nav-forward")} aria-label="Forward" className={navButton} onClick={onForward}><ArrowRight id={"wiki-nav-forward-icon-" + paneId} size={14} aria-hidden="true" /></button>}
           </div>
         )}
-        <FileIcon id={"wiki-editor-icon-" + paneId} path={doc.path} />
-        <div className="min-w-0 flex-1">
+        <nav id={"wiki-breadcrumb-" + paneId} aria-label="Document path" title={relative || doc.path}
+          className="col-span-full row-start-2 flex min-w-0 items-center justify-center text-zinc-300 @[34rem]/editor:col-start-2 @[34rem]/editor:col-end-3 @[34rem]/editor:row-start-1">
+          {folders.length > 0 && (
+            <>
+              <span className="min-w-0 truncate">
+                {folders.map((folder, index) => (
+                  <span key={index}>{index > 0 && <span className="text-zinc-500"> / </span>}{folder}</span>
+                ))}
+              </span>
+              <span className="shrink-0 whitespace-pre text-zinc-500"> / </span>
+            </>
+          )}
           <button
             id={"wiki-editor-name-" + paneId}
+            aria-current="page"
             type="button"
-            className="block max-w-full truncate rounded-sm enabled:cursor-pointer enabled:hover:underline focus-visible:ring-1 focus-visible:ring-sky-500"
+            className="max-w-full shrink-0 truncate rounded-sm not-only:max-w-[calc(100%-3rem)] enabled:cursor-pointer enabled:hover:underline focus-visible:ring-1 focus-visible:ring-sky-500"
             title={onRename ? "Rename " + fileName(doc.path) : doc.path}
             aria-label={onRename ? "Rename " + fileName(doc.path) : undefined}
             disabled={!onRename}
             onClick={onRename}
           >
-            {dirty ? "● " : ""}{fileName(doc.path)}
+            {dirty ? "● " : ""}{noteTitle(doc.path)}
           </button>
+        </nav>
+        <div className="col-start-[-2] row-start-1 flex items-center justify-end gap-1">
+          {doc.saving && <span id={"wiki-editor-saving-" + paneId} className="text-[11px] text-zinc-500">Saving</span>}
+          {note && (
+            <div id={"wiki-view-toggle-" + paneId} role="group" aria-label="Note view" className="flex h-7 shrink-0 items-center gap-0.5">
+              {viewModes.map(({ value, label, icon: Icon }) => (
+                <button
+                  id={"wiki-view-" + value + "-" + paneId}
+                  key={value}
+                  type="button"
+                  title={value === "split" && split ? "Flip sides" : label}
+                  aria-label={value === "split" && split ? "Flip sides" : label}
+                  aria-pressed={view === value}
+                  className={cn(
+                    "flex h-6 items-center rounded px-1.5 focus-visible:outline-1 focus-visible:outline-sky-400",
+                    view === value ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200",
+                  )}
+                  onClick={value === "split" && flipSides ? flipSides : () => onView(value)}
+                >
+                  <Icon id={"wiki-view-" + value + "-icon-" + paneId} size={14} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          )}
+          {note && (
+            <NoteActions
+              key={doc.path}
+              paneId={paneId}
+              path={doc.path}
+              root={root}
+              editable={!doc.file.binary && !doc.file.tooLarge}
+              useTrash={settings.useTrash}
+              onFlipSides={flipSides}
+              onInsert={block => insertNoteBlock(paneId, doc.path, doc.draft, block, onChange)}
+              onInsertTemplate={onInsertTemplate}
+              onSave={onSave}
+              onRename={onRename}
+              onDelete={onDelete}
+            />
+          )}
         </div>
-        {doc.saving && <span id={"wiki-editor-saving-" + paneId} className="text-[11px] text-zinc-500">Saving</span>}
-        {note && (
-          <div id={"wiki-view-toggle-" + paneId} role="group" aria-label="Note view" className="flex h-7 shrink-0 items-center gap-0.5 rounded-md bg-zinc-950/50 p-0.5 ring-1 ring-inset ring-zinc-800">
-            {viewModes.map(({ value, label, icon: Icon }) => (
-              <button
-                id={"wiki-view-" + value + "-" + paneId}
-                key={value}
-                type="button"
-                title={value === "split" && split ? "Flip sides" : label}
-                aria-label={value === "split" && split ? "Flip sides" : label}
-                aria-pressed={view === value}
-                className={cn(
-                  "flex h-6 items-center rounded px-1.5 focus-visible:outline-1 focus-visible:outline-sky-400",
-                  view === value ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200",
-                )}
-                onClick={value === "split" && flipSides ? flipSides : () => onView(value)}
-              >
-                <Icon id={"wiki-view-" + value + "-icon-" + paneId} size={14} aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        )}
-        {note && (
-          <NoteActions
-            key={doc.path}
-            paneId={paneId}
-            path={doc.path}
-            root={root}
-            editable={!doc.file.binary && !doc.file.tooLarge}
-            useTrash={settings.useTrash}
-            onFlipSides={flipSides}
-            onInsert={block => insertNoteBlock(paneId, doc.path, doc.draft, block, onChange)}
-            onInsertTemplate={onInsertTemplate}
-            onSave={onSave}
-            onRename={onRename}
-            onDelete={onDelete}
-          />
-        )}
       </div>
       {doc.error && <p id={"wiki-editor-error-" + paneId} className="p-3 text-amber-300">{doc.error}</p>}
       {note && settings.showProperties && view !== "source" && (
@@ -552,7 +564,7 @@ export async function confirmWikiClose(doc: NoteDocument) {
 
 type WikiTabStyle = Pick<VaultSettings, "tabFontSize" | "tabHeight" | "tabMaxWidth">;
 
-export function WorkspaceTabs({ settings, paneId, paths, docs, active, root, closeSelection, onSelect, onRename, onClose, onCloseMany, onSplit }: {
+export function WorkspaceTabs({ settings, paneId, paths, docs, active, root, closeSelection, onSelect, onNewNote, onRename, onClose, onCloseMany, onSplit }: {
   closeSelection: React.Ref<() => void>;
   settings: WikiTabStyle;
   paths: string[];
@@ -561,6 +573,7 @@ export function WorkspaceTabs({ settings, paneId, paths, docs, active, root, clo
   active: string;
   root?: string | null;
   onSelect: (path: string) => void;
+  onNewNote?: () => void;
   onRename: (path: string) => void;
   onClose: (path: string) => void;
   onCloseMany: (paths: string[]) => void;
@@ -624,7 +637,7 @@ export function WorkspaceTabs({ settings, paneId, paths, docs, active, root, clo
   return (
     <div id={"wiki-tabs-" + paneId} data-wiki-strip={paneId} role="tablist"
       style={{ height: `${settings.tabHeight / 16}rem` }}
-      className="wiki-tabs-scroll flex shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden border-b border-zinc-800 px-1 outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-500">
+      className="wiki-tabs-scroll flex shrink-0 items-stretch gap-1 overflow-x-auto overflow-y-hidden bg-zinc-800 px-3 pt-1.5">
       {paths.map((path, index) => (
         <WikiTab
           key={path}
@@ -645,6 +658,12 @@ export function WorkspaceTabs({ settings, paneId, paths, docs, active, root, clo
           }}
         />
       ))}
+      {onNewNote && (
+        <button id={"wiki-tab-new-" + paneId} type="button" className={cn(navButton, "self-center hover:bg-zinc-700")}
+          title="New note" aria-label="New note" onClick={onNewNote}>
+          <Plus size={16} aria-hidden="true" />
+        </button>
+      )}
       {menu && menuIndex >= 0 && (
         <ContextMenu id={"wiki-tab-menu-" + paneId} label="Tab actions" x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
           <ContextMenuItem id={"wiki-tab-menu-close-" + paneId} icon={<X />} label={menuTargets.length > 1 ? "Close selected" : "Close"} onClick={() => closeTargets(menuTargets)} />
@@ -715,7 +734,7 @@ function WikiTab({ tabStyle, paneId, index, path, doc, active, selected, dropBef
   onOpenMenu: (path: string, x: number, y: number) => void;
 }) {
   const graph = path === GRAPH_TAB;
-  const title = graph ? "Graph" : fileName(path);
+  const title = graph ? "Graph" : noteTitle(path);
   const tab = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (active) tab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -733,13 +752,13 @@ function WikiTab({ tabStyle, paneId, index, path, doc, active, selected, dropBef
       tabIndex={0}
       style={{
         fontSize: `${tabStyle.tabFontSize / 16}rem`,
-        height: `${Math.max(24, tabStyle.tabHeight - 12) / 16}rem`,
         maxWidth: `${tabStyle.tabMaxWidth / 16}rem`,
       }}
       className={cn(
-        "flex shrink-0 cursor-pointer items-center gap-1 rounded pr-1 pl-2 leading-tight text-zinc-300 select-none outline-hidden hover:bg-zinc-800 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-500",
-        active && "bg-zinc-800 text-zinc-100",
-        selected && "bg-sky-500/15 text-zinc-100 ring-1 ring-inset ring-sky-400/35",
+        "relative flex shrink-0 cursor-pointer items-center gap-3 rounded-t-lg pr-1.5 pl-3 leading-tight select-none outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-500",
+        active ? "wiki-tab-current z-10 bg-zinc-950 text-zinc-100" : "text-zinc-300 hover:bg-zinc-900/60",
+        selected && "text-zinc-100 ring-1 ring-inset ring-sky-400/60",
+        selected && !active && "bg-sky-500/15",
         dropBefore && "editor-tab-drop-before",
         dropAfter && "editor-tab-drop-after",
         dragging && "opacity-40",
@@ -769,8 +788,10 @@ function WikiTab({ tabStyle, paneId, index, path, doc, active, selected, dropBef
       }}
     >
       {graph && <Network id={"wiki-tab-graph-icon-" + paneId} size={13} className="shrink-0" aria-hidden="true" />}
-      <span id={`wiki-tab-label-${paneId}-${index}`} className="min-w-0 truncate">
-        {doc && isNoteDirty(doc) ? "● " : ""}{title}
+      <span className="min-w-0">
+        <span id={`wiki-tab-label-${paneId}-${index}`} className="wiki-tab-label block truncate">
+          {doc && isNoteDirty(doc) ? "● " : ""}{title}
+        </span>
       </span>
       <button
         id={`wiki-tab-close-${paneId}-${index}`}
@@ -781,7 +802,7 @@ function WikiTab({ tabStyle, paneId, index, path, doc, active, selected, dropBef
         className="flex size-5 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-zinc-700/70 hover:text-zinc-100 focus-visible:outline-2 focus-visible:outline-sky-400"
         onClick={event => { event.stopPropagation(); onClose(path); }}
       >
-        <X id={`wiki-tab-close-icon-${paneId}-${index}`} size={12} />
+        <X id={`wiki-tab-close-icon-${paneId}-${index}`} size={14} />
       </button>
     </div>
   );

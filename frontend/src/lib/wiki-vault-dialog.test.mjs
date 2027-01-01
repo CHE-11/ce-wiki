@@ -383,6 +383,7 @@ test("Wiki keys resolve per vault and preserve aliases until a command is reboun
 test("the Wiki sidebar preview scales folder icons and compact rows with text and zoom", async () => {
   let percent = 100;
   const Preview = await component("SettingsDialog", {
+    "@/lib/tree-style": await import("./tree-style.ts"),
     "@/lib/zoom": { ...await import("./zoom.ts"), useZoomLevel: () => percent },
     "@/lib/appearance": { THEMES: [] },
     "./settings": await import("../components/Wiki/settings.ts"),
@@ -397,7 +398,31 @@ test("the Wiki sidebar preview scales folder icons and compact rows with text an
     assert.ok(folder?.includes('width="' + icon + '"') && folder.includes('height="' + icon + '"'), html);
     const project = html.match(/<div id="wiki-settings-preview-Projects"[^>]*>/)?.[0];
     assert.ok(project?.includes("height:" + row + "px"), html);
+    assert.doesNotMatch(html, /background-image:/);
+    assert.doesNotMatch(html, /tree-folder-bg/);
+    const enabled = renderToStaticMarkup(createElement(Preview, { settings: { ...settings, folderLines: true, folderBackgroundColors: true } }));
+    assert.equal(enabled.match(/tree-folder-bg/g)?.length, 2);
+    assert.match(enabled, /id="wiki-settings-preview-Projects"[^>]*--tree-indent:calc\(0 \* var\(--explorer-indent\)\)/);
+    assert.match(enabled, /id="wiki-settings-preview-Journal"[^>]*--tree-indent:calc\(1 \* var\(--explorer-indent\)\)/);
+    assert.doesNotMatch(enabled, /id="wiki-settings-preview-Projects"[^>]*background-image:/);
+    assert.match(enabled, /id="wiki-settings-preview-Journal"[^>]*background-image:/);
   }
+});
+
+test("files and folders at every depth share their root folder's background", async () => {
+  const { createFolderBackgrounds } = await import("./tree-style.ts");
+  const backgroundFor = createFolderBackgrounds([
+    { relativePath: "Templates", kind: "folder" },
+    { relativePath: "University", kind: "folder" },
+    { relativePath: "Index.md", kind: "file" },
+  ]);
+  const root = backgroundFor("Templates");
+  assert.ok(root);
+  for (const path of ["Templates/Overview.md", "Templates/scripts", "Templates/scripts/tool.js", "Templates/courses/content/Outline.md"]) {
+    assert.deepEqual(backgroundFor(path), root);
+  }
+  assert.notDeepEqual(backgroundFor("University"), root);
+  assert.equal(backgroundFor("Index.md"), undefined);
 });
 
 test("App theme previews every palette in the active color mode and selects a theme by id", async () => {
@@ -527,7 +552,7 @@ test("Split opens both views, then the active button and note menu flip them in 
   const Editor = await component("NoteEditor", {
     react, "./NoteActions": { NoteActions },
     "@/lib/media-types": { mediaInfo: () => null },
-    "@/lib/wiki-links": { isVaultNote: () => true },
+    "@/lib/wiki-links": await import("./wiki-links.ts"),
   });
   const views = [];
   function render() {
@@ -578,17 +603,26 @@ test("each Wiki view centers its own width or fills the editor when cleared", as
     }) },
     "../Splitter": { Splitter: await component("../Splitter", { "../lib/cn": libraries["@/lib/cn"] }, "Splitter") },
     "@/lib/media-types": { mediaInfo: () => null },
-    "@/lib/wiki-links": { isVaultNote: () => true },
+    "@/lib/wiki-links": await import("./wiki-links.ts"),
     "@/lib/zoom": { useZoomLevel: () => 100 },
     "@/lib/stores/settings": { useSettings: () => ({}) },
     "./VaultFiles": { VaultFiles: createContext({ matches: [] }) },
-    "../Editor/FileIcon": { FileIcon: () => null },
     "./NotePreview": { NotePreview: () => "note preview" },
   });
   const doc = { path: "/notes/example.md", file: { text: "" }, draft: "" };
   const settings = libraries["@/lib/wiki-vault"].parseVaultSettings({
     showProperties: false, liveMaxWidth: 720, previewMaxWidth: 800, sourceMaxWidth: 960, splitMaxWidth: 1440,
   });
+  const breadcrumb = path => {
+    const html = renderToStaticMarkup(createElement(Editor, {
+      doc: { ...doc, path }, root: "C:\\notes", paneId: "test", view: "preview", settings, notes: [],
+    }));
+    const trail = html.match(/<nav id="wiki-breadcrumb-test"[^>]*>(.*?)<\/nav>/)?.[1];
+    return trail?.replace(/<[^>]+>/g, "");
+  };
+  assert.equal(breadcrumb("C:\\notes\\Business\\Finance\\Mergers.markdown"), "Business / Finance / Mergers");
+  assert.equal(breadcrumb("C:\\notes\\Overview.md"), "Overview");
+  assert.equal(breadcrumb("D:\\other\\External.md"), "External");
   for (const [view, width] of [["live", 45], ["preview", 50], ["source", 60], ["split", 90]]) {
     const render = options => renderToStaticMarkup(createElement(Editor, { doc, paneId: "test", view, settings: options, notes: [] }));
     const html = render(settings);
@@ -608,6 +642,7 @@ test("each Wiki view centers its own width or fills the editor when cleared", as
 test("Wiki document and graph tabs use their own font, height and width limit", async () => {
   const settings = { tabFontSize: 16, tabHeight: 48, tabMaxWidth: 256 };
   const Tabs = await component("NoteEditor", {
+    "@/lib/wiki-links": await import("./wiki-links.ts"),
     "@/lib/wiki-tab-drag": { useWikiStripDrop: () => null, useWikiTabDragging: () => false },
   }, "WorkspaceTabs");
   const path = "/notes/A long title for a wiki document.md";
@@ -618,6 +653,7 @@ test("Wiki document and graph tabs use their own font, height and width limit", 
   assert.equal(html.match(/font-size:1rem/g)?.length, 2);
   assert.equal(html.match(/max-width:16rem/g)?.length, 2);
   assert.ok(html.includes('title="' + path + '"'));
+  assert.match(html, /id="wiki-tab-label-test-0"[^>]*>A long title for a wiki document<\/span>/);
   assert.ok(html.includes('title="Graph"'));
   Object.assign(settings, { tabFontSize: 20, tabHeight: 28, tabMaxWidth: 96 });
   const compact = renderTabs();
@@ -636,7 +672,7 @@ test("Rename targets the clicked tab or pane filename and skips graph and extern
     },
     "@/lib/wiki-tab-drag": { useWikiStripDrop: () => null },
     "@/lib/media-types": { mediaInfo: () => null },
-    "@/lib/wiki-links": { isVaultNote: path => path.endsWith(".md") },
+    "@/lib/wiki-links": await import("./wiki-links.ts"),
   };
   const Tabs = await component("NoteEditor", mocks, "WorkspaceTabs");
   const Editor = await component("NoteEditor", mocks);
@@ -706,8 +742,8 @@ test("the right rail renders each note panel with its own accessible toggle", as
     "@/lib/stores/layout": { useLayout: select => select({ railLabels: true }) },
   });
   const { rightOrder: order, rightTopCount: topCount } = libraries["@/lib/wiki-vault"].DEFAULT_VAULT_WORKSPACE;
-  for (const label of ["Backlinks", "Outline", "Outgoing", "Properties", "Recovery"]) {
-    const active = label.toLowerCase();
+  for (const label of ["File info", "Backlinks", "Outline", "Outgoing", "Properties", "Recovery"]) {
+    const active = label === "File info" ? "fileInfo" : label.toLowerCase();
     const rails = { hidden: [], right: { order, topCount, open: true, active } };
     const html = renderToStaticMarkup(createElement(Rail, { side: "right", rails }));
     const buttons = html.match(/<button [^>]+>/g);
@@ -758,6 +794,7 @@ test("an empty Wiki rail can restore icons on either side and keep the menu open
   assert.equal(find("wiki-rail-option-trash")["aria-checked"], true);
   find("wiki-toggle-trash").onContextMenu({ preventDefault() {} });
   assert.equal(find("wiki-rail-menu-side-trash").label, "Move to left side");
+  assert.equal(find("wiki-rail-menu-center-trash").label, "Move to center");
   find("wiki-rail-option-trash").onClick();
   assert.equal(find("wiki-toggle-trash"), undefined);
   assert.equal(find("wiki-rail-option-trash")["aria-checked"], false);

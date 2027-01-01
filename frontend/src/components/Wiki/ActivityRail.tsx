@@ -4,6 +4,7 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   Check,
+  FileText,
   Files,
   Ghost,
   Hash,
@@ -23,6 +24,7 @@ import {
 import { cn } from "@/lib/cn";
 import {
   isWikiPanelView,
+  WIKI_RAIL_BANDS,
   wikiRailBands,
   otherWikiSide,
   type WikiPanelView,
@@ -37,6 +39,7 @@ import { ContextMenu, ContextMenuItem } from "../ContextMenu";
 import { RailLabelsSwitch } from "../RailLabelsSwitch";
 
 export const WIKI_PANEL_TITLES: Record<WikiPanelView, string> = {
+  fileInfo: "File info",
   files: "Files",
   search: "Search",
   tags: "Tags",
@@ -61,6 +64,7 @@ type RailItemMeta = {
 };
 
 export const WIKI_RAIL_META: Record<WikiRailItem, RailItemMeta> = {
+  fileInfo: { buttonId: "wiki-right-file-info", iconId: "wiki-right-file-info-icon", captionId: "wiki-right-file-info-label", label: "File info", icon: FileText },
   files: { buttonId: "wiki-toggle-files", iconId: "wiki-files-icon", captionId: "wiki-toggle-files-caption", label: "Files", icon: Files },
   search: { buttonId: "wiki-toggle-search", iconId: "wiki-search-icon", captionId: "wiki-toggle-search-caption", label: "Search", icon: Search },
   tags: { buttonId: "wiki-toggle-tags", iconId: "wiki-tags-icon", captionId: "wiki-toggle-tags-caption", label: "Tags", icon: Hash },
@@ -130,26 +134,10 @@ const RAIL_ID: Record<WikiRailSide, string> = {
   right: "wiki-right-rail",
 };
 
-const BAND_ID: Record<WikiRailSide, Record<WikiRailBand, string>> = {
-  left: { top: "wiki-left-rail-top", bottom: "wiki-left-rail-bottom" },
-  right: { top: "wiki-right-rail-top", bottom: "wiki-right-rail-bottom" },
-};
-
-const SPACER_ID: Record<WikiRailSide, string> = {
-  left: "wiki-left-rail-spacer",
-  right: "wiki-right-rail-spacer",
-};
-
 const PANEL_ID: Record<WikiRailSide, string> = {
   left: "wiki-explorer",
   right: "wiki-right-panel",
 };
-
-function bandButtons(side: WikiRailSide, band: WikiRailBand) {
-  const root = document.getElementById(BAND_ID[side][band]);
-  if (!root) return [];
-  return [...root.querySelectorAll<HTMLButtonElement>("button[data-wiki-rail-item]")];
-}
 
 function indexAt(buttons: HTMLButtonElement[], y: number) {
   for (let index = 0; index < buttons.length; index += 1) {
@@ -160,15 +148,13 @@ function indexAt(buttons: HTMLButtonElement[], y: number) {
 }
 
 function hoverOnSide(side: WikiRailSide, y: number): WikiRailHover {
-  const spacer = document.getElementById(SPACER_ID[side])?.getBoundingClientRect();
-  const top = bandButtons(side, "top");
-  const bottom = bandButtons(side, "bottom");
-  if (spacer && y >= spacer.top && y <= spacer.bottom) {
-    const band: WikiRailBand = y < spacer.top + spacer.height / 2 ? "top" : "bottom";
-    return { side, band, index: band === "top" ? top.length : 0 };
+  for (const band of WIKI_RAIL_BANDS) {
+    const group = document.getElementById(`wiki-${side}-rail-${band}`);
+    if (!group || (band !== "bottom" && y >= group.getBoundingClientRect().bottom)) continue;
+    const buttons = [...group.querySelectorAll<HTMLButtonElement>("button[data-wiki-rail-item]")];
+    return { side, band, index: indexAt(buttons, y) };
   }
-  if (!spacer || y < spacer.top) return { side, band: "top", index: indexAt(top, y) };
-  return { side, band: "bottom", index: indexAt(bottom, y) };
+  return { side, band: "bottom", index: 0 };
 }
 
 function hoverAt(x: number, y: number, element: Element | null): WikiRailHover | null {
@@ -246,9 +232,8 @@ export function ActivityRail({
   useEffect(() => () => stopDrag.current?.(), []);
 
   const slot = rails[side];
-  const all = wikiRailBands(slot.order, slot.topCount);
+  const bands = wikiRailBands(slot.order, slot.topCount, slot.centerCount);
   const shown = (item: WikiRailEntry) => !rails.hidden.includes(item);
-  const bands = { top: all.top.filter(shown), bottom: all.bottom.filter(shown) };
   const hover = drag?.hover?.side === side ? drag.hover : null;
 
   function onPointerDown(event: ReactPointerEvent<HTMLButtonElement>, item: WikiRailItem) {
@@ -310,7 +295,7 @@ export function ActivityRail({
     const isPanel = isWikiPanelView(item);
     const active = item === "graph" ? graphActive : isPanel && slot.open && slot.active === item;
     const showBefore = hover?.band === band && hover.index === index;
-    const showAfter = band === "bottom" && index === bandCount - 1 && hover?.band === "bottom" && hover.index === bandCount;
+    const showAfter = index === bandCount - 1 && hover?.band === band && hover.index === bandCount;
     return (
       <button
         id={meta.buttonId}
@@ -334,7 +319,7 @@ export function ActivityRail({
         className={cn(railButtonClass(labels, side, active), drag?.item === item && "opacity-40")}
       >
         {showBefore ? <DropLine id={`wiki-rail-drop-${side}-${band}-${item}`} edge="top" /> : null}
-        {showAfter ? <DropLine id={`wiki-rail-drop-${side}-bottom-end`} edge="bottom" /> : null}
+        {showAfter ? <DropLine id={`wiki-rail-drop-${side}-${band}-end`} edge="bottom" /> : null}
         <Icon id={meta.iconId} size={18} strokeWidth={1.6} aria-hidden="true" />
         {labels ? <span id={meta.captionId} className={railCaption}>{meta.label}</span> : null}
       </button>
@@ -378,31 +363,28 @@ export function ActivityRail({
       }}
       aria-label={side === "left" ? "Navigation" : "Secondary navigation"}
       className={cn(
-        "flex shrink-0 flex-col items-center overflow-x-hidden overflow-y-auto bg-chrome py-1 select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400",
+        "grid shrink-0 grid-cols-1 grid-rows-[repeat(3,minmax(max-content,1fr))] overflow-x-hidden overflow-y-auto bg-chrome py-1 select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400",
         labels ? "w-14 gap-1" : "w-11",
         side === "left" ? "scroll-pb-10 border-r border-zinc-800" : "border-l border-zinc-800",
       )}
     >
-      <div id={BAND_ID[side].top} className="contents">
-        {bands.top.map((item, index) => renderItem(item, index, "top", bands.top.length))}
-      </div>
-
-      <div id={SPACER_ID[side]} className="relative min-h-4 w-full flex-1">
-        {hover?.band === "top" && hover.index === bands.top.length ? (
-          <span id={`wiki-rail-drop-zone-${side}-top`} className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-sky-500/10">
-            <DropLine id={`wiki-rail-drop-${side}-top-end`} edge="top" />
-          </span>
-        ) : null}
-        {hover?.band === "bottom" && hover.index === 0 ? (
-          <span id={`wiki-rail-drop-zone-${side}-bottom`} className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-sky-500/10">
-            {bands.bottom.length === 0 ? <DropLine id={`wiki-rail-drop-${side}-bottom-start`} edge="bottom" /> : null}
-          </span>
-        ) : null}
-      </div>
-
-      <div id={BAND_ID[side].bottom} className="contents">
-        {bands.bottom.map((item, index) => renderItem(item, index, "bottom", bands.bottom.length))}
-      </div>
+      {WIKI_RAIL_BANDS.map(band => {
+        const items = bands[band].filter(shown);
+        return (
+          <div key={band} id={`wiki-${side}-rail-${band}`}
+            className={cn("flex min-h-6 flex-col items-center", labels && "gap-1",
+              band === "center" && "justify-center", band === "bottom" && "justify-end",
+              hover?.band === band && "bg-sky-500/10")}>
+            {items.map((item, index) => renderItem(item, index, band, items.length))}
+            {!items.length && drag && (
+              <span className={cn("flex h-6 w-full items-center justify-center text-[10px] capitalize",
+                hover?.band === band ? "text-sky-300" : "text-zinc-500")}>
+                {band}
+              </span>
+            )}
+          </div>
+        );
+      })}
 
       {side === "left" && visible && shown("settings") ? (
         <div id="wiki-settings-slot" className="mt-1 flex w-full shrink-0 justify-center border-t border-zinc-800/80 pt-1.5">
@@ -445,21 +427,24 @@ export function ActivityRail({
                 onMoveItem(selected, other, undefined, menu.band);
               }}
             />
-            <ContextMenuItem
-              id={`wiki-rail-menu-band-${selected}`}
-              icon={<ArrowUpDown />}
-              label={`Move to ${menu.band === "top" ? "bottom" : "top"}`}
-              onClick={() => {
-                setMenu(null);
-                onMoveItem(selected, side, undefined, menu.band === "top" ? "bottom" : "top");
-              }}
-            />
+            {WIKI_RAIL_BANDS.filter(band => band !== menu.band).map(band => (
+              <ContextMenuItem
+                key={band}
+                id={`wiki-rail-menu-${band}-${selected}`}
+                icon={<ArrowUpDown />}
+                label={`Move to ${band}`}
+                onClick={() => {
+                  setMenu(null);
+                  onMoveItem(selected, side, undefined, band);
+                }}
+              />
+            ))}
           </>}
           {(["left", "right"] as const).map(position => {
-            const { order, topCount } = rails[position];
-            const { top, bottom } = wikiRailBands(order, topCount);
+            const { order, topCount, centerCount } = rails[position];
+            const groups = wikiRailBands(order, topCount, centerCount);
             const title = position === "left" ? "Left" : "Right";
-            return [options(title + " / top", top), options(title + " / bottom", bottom)];
+            return WIKI_RAIL_BANDS.map(band => options(title + " / " + band, groups[band]));
           })}
           {options("Left / actions", ["settings"])}
         </ContextMenu>
@@ -478,7 +463,7 @@ export function RailDragGhost() {
       style={{ left: drag.x + 10, top: drag.y + 14 }}
     >
       <span id="wiki-rail-drag-ghost-title" className="truncate">
-        {WIKI_RAIL_META[drag.item].label}
+        {WIKI_RAIL_META[drag.item].label}{drag.hover && " / " + drag.hover.side + " " + drag.hover.band}
       </span>
     </div>
   );

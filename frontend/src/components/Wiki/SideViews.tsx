@@ -518,8 +518,9 @@ export function OutlineView({ note, onHeading }: { note: VaultNote | null; onHea
   return (
     <div id="wiki-outline-view" className="min-h-0 flex-1 overflow-auto p-2">
       {note?.headings.map((heading, index) => (
-        <button id={"wiki-outline-" + index} key={heading.line} type="button" className="block w-full truncate px-1 py-1 text-left text-xs text-zinc-300 hover:bg-zinc-800" style={{ paddingLeft: 4 + heading.level * 8 }} onClick={() => onHeading(heading.line, heading.text)}>
-          {heading.text}
+        <button id={"wiki-outline-" + index} key={heading.line} type="button" className="flex w-full items-center gap-2 px-1 py-1 text-left text-xs text-zinc-300 hover:bg-zinc-800" style={{ paddingLeft: 4 + heading.level * 8 }} onClick={() => onHeading(heading.line, heading.text)}>
+          <span id={"wiki-outline-title-" + index} className="flex-1 truncate">{heading.text}</span>
+          <span id={"wiki-outline-level-" + index} className="shrink-0 text-[10px] text-zinc-400">H{heading.level}</span>
         </button>
       ))}
       {!note?.headings.length && <p id="wiki-outline-empty" className="text-xs text-zinc-500">No headings in this note.</p>}

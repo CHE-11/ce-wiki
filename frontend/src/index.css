@@ -718,12 +718,24 @@ textarea {
   mask-position: 0 0.29lh;
 }
 
+/* Indent the fill while keeping the guides and hit target on the full row. */
 .tree-folder-bg {
-  background-color: color-mix(in oklch, var(--tree-folder) 18%, transparent);
+  position: relative;
+  isolation: isolate;
 }
 
-.tree-folder-bg:hover {
-  background-color: color-mix(in oklch, var(--tree-folder) 30%, transparent);
+.tree-folder-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 var(--tree-indent);
+  z-index: -1;
+  pointer-events: none;
+  border-radius: var(--radius-md);
+  background-color: color-mix(in oklch, var(--tree-folder) 32%, transparent);
+}
+
+.tree-folder-bg[role="treeitem"]:hover::before {
+  background-color: color-mix(in oklch, var(--tree-folder) 42%, transparent);
 }
 
 .tree-folder-active {
@@ -736,12 +748,16 @@ textarea {
 }
 
 /* sky-950 is a near-page wash on some themes, so selection uses the accent instead. */
-.row-selected {
+.row-selected:not(.tree-folder-bg) {
   background-color: color-mix(in oklch, var(--app-sky-400) 36%, var(--app-zinc-950));
+}
+
+.row-selected:not(.tree-folder-bg),
+.row-selected.tree-folder-bg::before {
   box-shadow: inset 3px 0 0 var(--app-sky-400);
 }
 
-.row-selected:hover {
+.row-selected:not(.tree-folder-bg):hover {
   background-color: color-mix(in oklch, var(--app-sky-400) 48%, var(--app-zinc-950));
 }
 
@@ -833,6 +849,39 @@ body.resizing-rows .monaco-editor {
   background: var(--app-sky-400);
 }
 
+/* Keep tab widths stable while the label uses the close button and its gap. */
+[data-wiki-tab]:not(.wiki-tab-current, :hover, :focus-within) {
+  .wiki-tab-label {
+    width: calc(100% + 2rem); /* size-5 + gap-3 */
+  }
+
+  [data-wiki-tab-close] {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* Round the two inside corners where the selected tab meets the document. */
+.wiki-tab-current::before,
+.wiki-tab-current::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 0.375rem;
+  height: 0.375rem;
+  pointer-events: none;
+  background: radial-gradient(circle at top left, transparent 67%, var(--app-zinc-950) 72%);
+}
+
+.wiki-tab-current::before {
+  right: 100%;
+}
+
+.wiki-tab-current::after {
+  left: 100%;
+  transform: scaleX(-1);
+}
+
 /* The universal `scrollbar-width` / `scrollbar-color` draw the Windows bar and
    ignore ::-webkit-scrollbar. Reset both so this row can be a real hairline. */
 .editor-tabs-scroll,
@@ -855,6 +904,10 @@ body.resizing-rows .monaco-editor {
 [data-wiki-strip]::-webkit-scrollbar-track,
 [data-wiki-strip]::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+.wiki-tabs-scroll[data-wiki-strip]::-webkit-scrollbar-track {
+  background: var(--app-zinc-950);
 }
 
 .editor-tabs-scroll::-webkit-scrollbar-thumb,

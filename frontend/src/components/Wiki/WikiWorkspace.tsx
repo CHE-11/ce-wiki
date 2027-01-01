@@ -110,6 +110,7 @@ import { HoverPreview, noteHover, tagHover, type HoverTarget } from "./HoverPrev
 import { ChoiceDialog, PromptDialog } from "./PromptDialog";
 import { NoteProperties } from "./NoteProperties";
 import { ChatPanel, type WikiAsk } from "./ChatPanel";
+import { FileInfoView } from "./FileInfoView";
 import { WIKI_PANEL_TITLES, WIKI_RAIL_META, ActivityRail, RailDragGhost } from "./ActivityRail";
 import { useVault } from "./useVault";
 import {
@@ -168,12 +169,14 @@ function defaultRails(): WikiRailState {
       active: DEFAULT_VAULT_WORKSPACE.leftView === "vault" ? "files" : DEFAULT_VAULT_WORKSPACE.leftView,
       order: [...DEFAULT_VAULT_WORKSPACE.leftOrder],
       topCount: DEFAULT_VAULT_WORKSPACE.leftTopCount,
+      centerCount: DEFAULT_VAULT_WORKSPACE.leftCenterCount,
     },
     right: {
       open: DEFAULT_VAULT_WORKSPACE.rightPanelOpen,
       active: DEFAULT_VAULT_WORKSPACE.rightPanelView,
       order: [...DEFAULT_VAULT_WORKSPACE.rightOrder],
       topCount: DEFAULT_VAULT_WORKSPACE.rightTopCount,
+      centerCount: DEFAULT_VAULT_WORKSPACE.rightCenterCount,
     },
   };
 }
@@ -420,12 +423,14 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
           active: vault.workspace.leftView === "vault" ? "files" : vault.workspace.leftView,
           order: [...vault.workspace.leftOrder],
           topCount: vault.workspace.leftTopCount,
+          centerCount: vault.workspace.leftCenterCount,
         },
         right: {
           open: vault.workspace.rightPanelOpen,
           active: vault.workspace.rightPanelView,
           order: [...vault.workspace.rightOrder],
           topCount: vault.workspace.rightTopCount,
+          centerCount: vault.workspace.rightCenterCount,
         },
       });
       setChatAgent(vault.workspace.chatAgent);
@@ -479,8 +484,10 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         hiddenRailItems: rails.hidden,
         leftOrder: rails.left.order,
         leftTopCount: rails.left.topCount,
+        leftCenterCount: rails.left.centerCount,
         rightOrder: rails.right.order,
         rightTopCount: rails.right.topCount,
+        rightCenterCount: rails.right.centerCount,
         rightPanelOpen: rails.right.open,
         rightPanelView: rails.right.active,
         rightPanelWidth,
@@ -840,7 +847,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
     await refresh(relative ? [relative] : null);
   }
 
-  async function createNote(name?: string, newPane = false) {
+  async function createNote(name?: string, newPane = false, paneId = focusedRef.current) {
     if (!root) {
       setError("Open a vault first.");
       return;
@@ -851,7 +858,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         ? (await createUniqueVaultNote(root, "Untitled", folder, "# Untitled\n\n")).absolute
         : await createVaultNote(root, name, folder);
       if (newPane) await openInNewPane(path);
-      else await open(path);
+      else await open(path, layoutRef.current, paneId);
       await refreshAbsolute(path);
     } catch (caught) {
       setError(String(caught));
@@ -1352,6 +1359,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       { id: "show-backlinks", label: "Show backlinks", group: "Commands", run: () => openPanelView("backlinks") },
       { id: "show-outline", label: "Show outline", group: "Commands", run: () => openPanelView("outline") },
       { id: "show-outgoing", label: "Show outgoing", group: "Commands", run: () => openPanelView("outgoing") },
+      { id: "show-file-info", label: "Show file info", group: "Commands", run: () => openPanelView("fileInfo") },
       { id: "show-properties", label: "Show properties", group: "Commands", run: () => openPanelView("properties") },
       { id: "close-vault", label: "Close vault", group: "Commands", run: async () => {
         if (await confirmVaultChange()) onRootChange(undefined);
@@ -1589,7 +1597,11 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
                 rowHeight: scaleByZoom(sidebarMetrics.rowHeight, zoom),
                 fontFamily: wikiFonts[settings.fontFamily],
                 coloredFolders: settings.coloredFolders,
+                folderBackgroundColors: settings.folderBackgroundColors,
+                folderLines: settings.folderLines,
               },
+              autoReveal: settings.autoReveal,
+              onToggleAutoReveal: () => persistSettings({ ...settings, autoReveal: !settings.autoReveal }),
               hiddenFileGlobs: settings.hideHiddenFiles ? settings.hiddenFileGlobs : undefined,
               active: current && relativeTo(explorerRoot, current.path) || undefined,
               attach: (path, folder) => setPendingAsk(items => [
@@ -1631,6 +1643,10 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
           recordNav(focusedPane, currentPath, text);
         }} />}
         {view === "outgoing" && <OutgoingLinksView notes={notes} path={currentNote?.path ?? ""} onOpen={path => void open(path)} />}
+        {view === "fileInfo" && (
+          <FileInfoView key={currentPath} doc={current} paneId={focusedPane} root={explorerRoot}
+            excludeReferences={settings.excludeFileReferences} />
+        )}
         {view === "properties" && (current ? (
           <div id="wiki-properties-view" className="min-h-0 flex-1 overflow-auto">
             <NoteProperties key={current.path} id="wiki-inspector-properties" frontmatter={parseFrontmatter(current.draft).data}
@@ -1712,6 +1728,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
                   docs={docs}
                   active={pane.active}
                   root={root}
+                  onNewNote={root ? () => void createNote(undefined, false, pane.id) : undefined}
                   onSelect={path => {
                     const previous = pane.active;
                     if (previous && previous !== path && settingsRef.current.autoSave === "onFocusChange") void save(previous);

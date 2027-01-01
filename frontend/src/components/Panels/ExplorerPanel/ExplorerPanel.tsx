@@ -17,6 +17,7 @@ import {
   Folder,
   FolderPlus,
   FolderSync,
+  GalleryVertical,
   LightbulbOff,
   List,
   ListFilter,
@@ -69,7 +70,7 @@ import { readState, writeState } from "../../../lib/workspace-state";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "../../ContextMenu";
 import { ActionConfirmDialog } from "../../Dialogs/ActionConfirmDialog";
 import { BatchRenameDialog, type BatchFile } from "./BatchRenameDialog";
-import { folderPathColor } from "@/lib/tree-style";
+import { createFolderBackgrounds, folderPathColor, treeIndentStyle } from "@/lib/tree-style";
 import { FileIcon } from "../../Editor/FileIcon";
 
 const HIDDEN = new Set([".git"]);
@@ -88,12 +89,14 @@ type Props = {
   };
   chatFiles: {
     active?: string;
+    autoReveal: boolean;
+    onToggleAutoReveal: () => void;
     hiddenFileGlobs?: string;
     hideHeader?: boolean;
     indexing?: boolean;
     viewModeAction?: ReactNode;
     closeAction?: ReactNode;
-    appearance?: { rowHeight: number; fontSize: number; iconSize: number; fontFamily?: string; coloredFolders: boolean };
+    appearance?: { rowHeight: number; fontSize: number; iconSize: number; fontFamily?: string; coloredFolders: boolean; folderBackgroundColors: boolean; folderLines: boolean };
     standalone?: boolean;
     attach?: (path: string, folder: boolean) => void;
     checkClosed: (path: string) => void;
@@ -164,6 +167,11 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
   const stateKey = `explorer:${currentProjectKey}`;
   const [entries, setEntries] = useState<Record<string, DirEntry[]>>(() => readExplorerCache(currentProjectKey) ?? {});
   const appearance = chatFiles?.appearance;
+  const rootEntries = entries[""];
+  const backgroundFor = useMemo(() => {
+    if (!appearance?.folderBackgroundColors || !rootEntries) return;
+    return createFolderBackgrounds(rootEntries);
+  }, [appearance?.folderBackgroundColors, rootEntries]);
   const rowHeight = appearance?.rowHeight;
   const iconSize = appearance?.iconSize;
   const globs = chatFiles?.hiddenFileGlobs;
@@ -976,8 +984,9 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
         : null;
   }, [activePath, editorProject, project, roots, chatFiles, isHidden]);
 
+  const autoReveal = chatFiles?.autoReveal ?? true;
   useEffect(() => {
-    if (!visible || !activeRowPath) return;
+    if (!autoReveal || !visible || !activeRowPath) return;
     const frame = requestAnimationFrame(() => {
       selectSingle(activeRowPath);
       const missingParents = parentFolders(activeRowPath).filter((parent) => !expandedRef.current[parent]);
@@ -1000,9 +1009,12 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
       pendingAutoRevealRef.current = activeRowPath;
       scrollToRow(activeRowPath);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (pendingAutoRevealRef.current === activeRowPath) pendingAutoRevealRef.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, activeRowPath, stateKey]);
+  }, [autoReveal, visible, activeRowPath, stateKey]);
 
   useEffect(() => {
     const target = pendingAutoRevealRef.current;
@@ -1104,20 +1116,26 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
   const shownDrop = pathHover?.hoverPanelId === panelId ? pathHover.explorerFolder : dropTarget;
   const draggedRelative = pathHover?.sourcePanelId === panelId ? pathHover.relativePath : null;
 
-  const draftRow = (parent: string, depth: number) =>
-    draft && draft.mode !== "rename" && (flat ? parent === "" : draft.parent === parent) ? (
-      <div id={sid("explorer-draft-row")} className="flex items-center gap-1" style={explorerRowStyle(depth)}>
+  const draftRow = (parent: string, depth: number) => {
+    if (!draft || draft.mode === "rename" || (flat ? parent !== "" : draft.parent !== parent)) return null;
+    const background = backgroundFor?.(draft.parent);
+    return (
+      <div id={sid("explorer-draft-row")} className={cn("flex items-center gap-1", background && "tree-folder-bg")}
+        style={{ ...explorerRowStyle(depth, appearance), ...background }}>
         {flat ? null : <span id={sid("explorer-draft-spacer")} style={{ width: iconSize }} className="w-3.5 shrink-0" />}
         <FileIcon id={sid("explorer-draft-icon")} size={iconSize} path={draft.value || "new"} folder={draft.mode === "folder"} />
         <DraftInput id={sid("explorer-draft-input")} draft={draft} onChange={(value) => setDraft({ ...draft, value })} onCommit={() => void commitDraft()} onCancel={() => setDraft(null)} />
       </div>
-    ) : null;
+    );
+  };
 
   const renderNode = (entry: DirEntry, depth: number, showPath: boolean, nested = true) => {
     const path = entry.relativePath;
     const folder = entry.kind === "folder";
     const currentFile = !folder && path === activeRowPath;
     const rowSelected = selectedPaths.includes(path);
+    const background = backgroundFor?.(path);
+    const hasBackground = background !== undefined && shownDrop !== path;
     const isRootFolder = Boolean(roots && !path.includes("/"));
     const isOpen = folder && !showPath && (nested ? folderOpen(path, expanded, changedOnly, filterMarks.folders, collapsedWhileFiltered.current) : true);
     const status = folder ? gitMarks.folders.get(path) : gitMarks.marks.get(path);
@@ -1197,12 +1215,18 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
           className={cn(
             "group flex cursor-pointer items-center gap-1 select-none",
             appearance && "leading-[1.2]",
-            rowSelected ? "row-selected text-zinc-100" : "text-zinc-300 hover:bg-zinc-800/60",
-            currentFile && "outline -outline-offset-1 outline-sky-400/60",
+            rowSelected ? "row-selected text-zinc-100" : "text-zinc-300",
+            hasBackground ? "tree-folder-bg" : !rowSelected && "hover:bg-zinc-800/60",
+            currentFile && (hasBackground
+              ? "before:outline before:-outline-offset-1 before:outline-sky-400/60"
+              : "outline -outline-offset-1 outline-sky-400/60"),
             (draggedRelative === path || cutPaths.includes(path)) && "opacity-40",
             shownDrop === path && "bg-sky-500/20",
           )}
-          style={explorerRowStyle(depth, folder && appearance?.coloredFolders ? folderPathColor(path) : undefined)}
+          style={{
+            ...explorerRowStyle(depth, appearance, folder && appearance?.coloredFolders ? folderPathColor(path) : undefined),
+            ...background,
+          }}
           title={isRootFolder ? nodeLoc.rootProject : fileName(path) === path ? undefined : (roots ? `${rootMap.get(nodeLoc.rootId ?? "")?.name ?? ""}/${nodeLoc.relativePath}` : path)}
         >
           {showPath ? null : (
@@ -1389,6 +1413,14 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
         </HeaderButton>
         <HeaderButton id={sid("explorer-refresh")} label={chatFiles?.indexing ? "Refresh (indexing)" : "Refresh"} onClick={reloadOpen}>
           <RefreshCw size={13} className={chatFiles?.indexing ? "text-sky-400 motion-safe:animate-spin" : undefined} />
+        </HeaderButton>
+        <HeaderButton
+          id={sid("explorer-auto-reveal")}
+          label="Auto-reveal current file"
+          pressed={autoReveal}
+          onClick={chatFiles.onToggleAutoReveal}
+        >
+          <GalleryVertical size={14} />
         </HeaderButton>
         <HeaderButton
           id={sid("explorer-collapse")}
@@ -1870,11 +1902,11 @@ function externalPaths(data: DataTransfer) {
   return [...data.files].map((file) => (file as File & { path?: string }).path?.trim() ?? "").filter(Boolean);
 }
 
-function explorerRowStyle(depth: number, color?: string): CSSProperties {
+function explorerRowStyle(depth: number, appearance: Props["chatFiles"]["appearance"], color?: string): CSSProperties {
   return {
     color,
     height: "var(--explorer-row-height)",
-    paddingLeft: `calc(var(--explorer-padding) + ${depth} * var(--explorer-indent))`,
+    ...treeIndentStyle(depth, appearance),
     paddingRight: "var(--explorer-padding)",
     fontSize: "var(--explorer-text-size)",
   };

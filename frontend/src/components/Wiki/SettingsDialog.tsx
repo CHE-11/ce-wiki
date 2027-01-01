@@ -2,7 +2,7 @@ import { Blocks, Code2, Folder, FolderOpen, FolderPlus, Keyboard, Link2, Monitor
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { COLOR_MODE_OPTIONS, THEMES, publishAppearance, readAppearance, resolveMode } from "@/lib/appearance";
 import { patchAppSettings } from "@/lib/git-client";
-import { folderPathColor } from "@/lib/tree-style";
+import { folderBackgroundStyle, folderPathColor, treeIndentStyle } from "@/lib/tree-style";
 import { scaleByZoom, scaledPx, useZoomLevel } from "@/lib/zoom";
 import { cn } from "@/lib/cn";
 import { sameProject } from "@/lib/paths";
@@ -116,15 +116,21 @@ function AppearancePreview({ settings }: Pick<Props, "settings">) {
   const id = "wiki-settings-preview";
   const zoom = useZoomLevel();
   const sidebar = wikiSidebarMetrics(settings);
+  const iconSize = scaleByZoom(sidebar.iconSize, zoom);
   return (
     <div id={id} aria-hidden="true" style={{ fontFamily: wikiFonts[settings.fontFamily] }}
       className="mt-3 flex items-stretch overflow-hidden rounded-md border border-zinc-800 bg-zinc-950">
       <div id={id + "-files"} className="flex min-w-0 flex-1 flex-col justify-center border-r border-zinc-800 bg-chrome px-3 py-2 text-zinc-300"
         style={{ fontSize: scaledPx(settings.sidebarFontSize, zoom) }}>
-        {["Projects", "Journal"].map(name => (
-          <div id={id + "-" + name} key={name} className="flex items-center gap-1 leading-[1.2]"
-            style={{ height: scaledPx(sidebar.rowHeight, zoom), color: settings.coloredFolders ? folderPathColor(name) : undefined }}>
-            <Folder id={id + "-" + name + "-icon"} size={scaleByZoom(sidebar.iconSize, zoom)} className={cn("shrink-0", !settings.coloredFolders && "text-sky-300/80")} />
+        {["Projects", "Journal"].map((name, depth) => (
+          <div id={id + "-" + name} key={name} className={cn("flex items-center gap-1 leading-[1.2]", settings.folderBackgroundColors && "tree-folder-bg")}
+            style={{
+              ...treeIndentStyle(depth, { iconSize, folderLines: settings.folderLines }, "0px"),
+              ...settings.folderBackgroundColors && folderBackgroundStyle(0),
+              height: scaledPx(sidebar.rowHeight, zoom),
+              color: settings.coloredFolders ? folderPathColor(name) : undefined,
+            }}>
+            <Folder id={id + "-" + name + "-icon"} size={iconSize} className={cn("shrink-0", !settings.coloredFolders && "text-sky-300/80")} />
             <span id={id + "-" + name + "-name"} className="truncate">{name}</span>
           </div>
         ))}
