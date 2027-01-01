@@ -1,4 +1,5 @@
 import { normalizePath } from "./tree";
+import type { ImportUpdate } from "./workbench-client";
 
 const WINDOWS = typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent);
 
@@ -39,7 +40,7 @@ export function removedPaths(target: string) {
 }
 
 export type PathMove = { from: string; to: string };
-export type MoveOpenFiles = (moves: PathMove[], apply: () => Promise<unknown>) => Promise<void>;
+export type MoveOpenFiles = (moves: PathMove[], apply: (updates: ImportUpdate[]) => Promise<unknown>) => Promise<void>;
 
 /** Match original names so swaps don't cascade. Apply child changes before their parents. */
 export function movedPaths(moves: PathMove[], checkClosed: (path: string) => void, root?: string) {

@@ -88,7 +88,8 @@ import type { WikiPath } from "@/lib/wiki-mentions";
 import { aliasIndex, isVaultNote, linkUnlinkedMention, noteTitle, parseFrontmatter, resolveWikiLink, safeNoteFileName, slashPath, wikiLinkAt } from "@/lib/wiki-links";
 import { bindWikiMouseNav, emptyNav, moveNav, pushNav, rewriteNavPaths, type WikiNav } from "@/lib/wiki-nav";
 import { applyTemplate, uniqueNoteName } from "@/lib/wiki-templates";
-import { extractSelection, formatMarkdownTable, mergeNotes, noteRenameTargets, rewriteTag, rewriteWikiTargets, splitNoteByHeadings, wikiTargetFor } from "@/lib/wiki-refactor";
+import { extractSelection, formatMarkdownTable, mergeNotes, rewriteTag, splitNoteByHeadings, wikiTargetFor } from "@/lib/wiki-refactor";
+import type { planVaultMove } from "@/lib/wiki-move";
 import {
   confirmWikiClose,
   NoteEditor,
@@ -289,7 +290,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
   focusedRef.current = focusedPane;
   viewsRef.current = views;
   navRef.current = nav;
-  const { notes, notesRef, indexing, revision, refresh } = useVault({
+  const { notes, notesRef, indexing, revision, refresh, savedNotes } = useVault({
     root,
     visible: vaultOpened,
     docs,
@@ -1095,10 +1096,25 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
     }
   }
 
-  async function changeVaultFiles(nextPath: (path: string) => string | null, apply: () => Promise<unknown>) {
+  async function changeVaultFiles(
+    nextPath: (path: string) => string | null,
+    apply: () => Promise<unknown>,
+    links?: ReturnType<typeof planVaultMove>,
+  ) {
     if (!root || fileChange.current.running) throw new Error("Wait for the current file operation to finish.");
-    const affected = docsRef.current.filter(doc => nextPath(doc.path) !== doc.path);
+    const edits = new Map(links?.updates.map(edit => [projectKey(joinPath(root, edit.path)), edit]));
+    const rewriteDraft = (doc: NoteDocument) => {
+      const relative = links && relativeTo(root, doc.path);
+      if (!links || !relative || !isVaultNote(relative)) return doc.draft;
+      return links.rewrite(relative, doc.draft);
+    };
+    const affected = docsRef.current.filter(doc => nextPath(doc.path) !== doc.path ||
+      edits.has(projectKey(doc.path)) || rewriteDraft(doc) !== doc.draft);
     if (affected.some(doc => doc.saving)) throw new Error("Wait for the selected files to finish saving.");
+    for (const doc of affected) {
+      const edit = edits.get(projectKey(doc.path));
+      if (edit && doc.file.text !== edit.before) throw new Error(fileName(doc.path) + " changed on disk. Review it before moving files.");
+    }
     fileChange.current.running = true;
     fileChange.current.revision++;
     for (const doc of affected) update(doc.path, { saving: true });
@@ -1112,14 +1128,30 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       setNav(current => rewriteNavPaths(current, nextPath));
       graphNote.current = nextPath(graphNote.current) ?? "";
     } finally {
+      // Both a committed edit and a rolled-back write can change the mtime.
+      // Keep the editor's save guard in sync without replacing a newer draft.
+      const files = new Map<string, NoteDocument["file"]>();
+      await Promise.all(affected.map(async doc => {
+        const edit = edits.get(projectKey(doc.path));
+        const path = applied ? nextPath(doc.path) : doc.path;
+        if (!edit || !path) return;
+        try {
+          const { file } = await loadNoteDocument(path);
+          if (file.text === (applied ? edit.after : doc.file.text)) files.set(doc.path, file);
+          else setError("File changed on disk. Review " + path + " before saving.");
+        } catch (caught) {
+          setError(String(caught));
+        }
+      }));
       fileChange.current.running = false;
       // Keep the latest drafts on failure and never resume a save for a deleted path.
       docsRef.current = docsRef.current.flatMap(doc => {
         const path = nextPath(doc.path);
-        if (path === doc.path) return [doc];
-        if (!applied) return [{ ...doc, saving: false }];
+        if (!affected.some(item => item.path === doc.path)) return [doc];
+        const file = files.get(doc.path) ?? doc.file;
+        if (!applied) return [{ ...doc, file, saving: false }];
         if (path === null) return [];
-        return [{ ...doc, path, file: { ...doc.file, path }, saving: false }];
+        return [{ ...doc, path, file: { ...file, path }, draft: rewriteDraft(doc), saving: false }];
       });
       setDocs(docsRef.current);
       for (const doc of affected) {
@@ -1135,32 +1167,19 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
 
   const moveVaultFiles: MoveOpenFiles = async (moves, apply) => {
     if (!root) throw new Error("The vault has closed.");
+    if (!moves.length) return;
+    const { planVaultMove } = await import("@/lib/wiki-move");
+    const before = await savedNotes();
     const moved = movedPaths(moves, checkClosed, root);
-    const before = notesRef.current;
-    await changeVaultFiles(moved, apply);
-
-    // Update links only after tabs follow the file, even if a later link write fails.
+    const links = planVaultMove(moves, before, vaultFiles.paths);
     try {
-      if (moves.length !== 1) return;
-      const [{ from, to }] = moves;
-      if (!isVaultNote(from) || !isVaultNote(to)) return;
-      const rename = noteRenameTargets(from, to);
-      for (const note of before) {
-        const path = moved(note.absolute);
-        if (path === note.absolute && projectKey(note.path) === projectKey(to)) continue;
-        const openDoc = docsRef.current.find(doc => projectKey(doc.path) === projectKey(path));
-        const text = openDoc?.draft ?? note.text;
-        const next = rewriteWikiTargets(text, rename);
-        if (next === text) continue;
-        if (openDoc) update(openDoc.path, { draft: next });
-        else {
-          const relative = path === note.absolute ? note.path : to;
-          await markYours([relative]);
-          await writeVaultNote(root, relative, next);
-        }
-      }
+      await changeVaultFiles(moved, async () => {
+        await markYours(links.updates.map(edit => edit.path));
+        await apply(links.updates);
+      }, links);
     } finally {
-      await refresh();
+      // The native file list can still contain the old names until the watcher fires.
+      await refresh(links.changed);
     }
   };
 
@@ -1187,7 +1206,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         setError("Save " + fileName(path) + " before renaming it.");
         return;
       }
-      await moveVaultFiles([{ from, to }], () => renameProjectPath(root, from, to, [], false));
+      await moveVaultFiles([{ from, to }], updates => renameProjectPath(root, from, to, updates));
     } catch (caught) {
       setError(String(caught));
     }
@@ -1330,7 +1349,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
     }
   }
 
-  const [extraFiles, setExtraFiles] = useState<{ root: string; paths: string[] } | null>(null);
+  const [extraFiles, setExtraFiles] = useState<{ root: string; paths: string[]; failed?: boolean } | null>(null);
   useEffect(() => {
     if (!visible || !root || !vaultOpened) {
       pendingAttachments.current.clear();
@@ -1346,7 +1365,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       setExtraFiles({ root, paths: otherVaultFiles(pending.size ? [...paths, ...pending] : paths, settings.trashFolder) });
     }).catch(reason => {
       if (!current) return;
-      setExtraFiles({ root, paths: [] });
+      setExtraFiles({ root, paths: [], failed: true });
       setError("Could not search other vault files. " + String(reason));
     });
     return () => { current = false; };
@@ -1630,6 +1649,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
               hideHeader: true,
               closeAction: closeButton,
               indexing,
+              notesForCounts: settings.showFolderCounts && (!indexing || notes.length) ? notes : undefined,
               viewModeAction: (
                 <ExplorerHeaderButton
                   id="wiki-toggle-hidden-files"
@@ -1704,7 +1724,10 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
           <p id="wiki-properties-empty" className="px-3 py-2 text-xs text-zinc-500">Open a note to edit its properties.</p>
         ))}
         {view === "broken" && <BrokenLinksView notes={notes} onOpen={path => void open(path)} />}
-        {view === "orphans" && <OrphansView notes={notes} onOpen={path => void open(path)} />}
+        {view === "orphans" && (
+          <OrphansView notes={notes} files={extraFiles?.root === root && !indexing ? extraFiles : null}
+            excludeReferences={settings.excludeFileReferences} onOpen={path => void open(path)} />
+        )}
         {view === "trash" && <TrashView items={trashItems} onRestore={path => {
           if (!root) return;
           void restoreTrashNote(root, path).then(restored => refresh([restored])).catch(reason => setError(String(reason)));

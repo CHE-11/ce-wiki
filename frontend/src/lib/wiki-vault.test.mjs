@@ -25,6 +25,7 @@ const {
   toggleWikiRailPanel,
 } = await import("./wiki-vault.ts");
 const { panes } = await import("./chat-panes.ts");
+const { explorerFileLabel, folderNoteCounts } = await import("./wiki-sidebar.ts");
 const { movedPaths, removedPaths } = await import("./paths.ts");
 const { rewriteNavPaths } = await import("./wiki-nav.ts");
 const { GRAPH_TAB, activateInLayout, layoutPaths, openGraphInLayout, rewriteLayoutPaths, applyWikiTabDrop, closeInLayout, closeTabsInLayout, keepLiveLayout, moveTabInLayout, openInLayout, splitLayout } = await import("./wiki-layout.ts");
@@ -48,6 +49,7 @@ test("wiki settings search spans sections and clearing returns to the selected s
   assert.deepEqual(keys("activity rail"), ["modules"]);
   assert.deepEqual(keys("reorder panels"), ["modules"]);
   assert.deepEqual(keys("sidebar height"), ["sidebarRowHeight"]);
+  assert.deepEqual(keys("folder counts"), ["showFolderCounts"]);
   assert.deepEqual(keys("reading"), ["previewMaxWidth", "defaultView"]);
   assert.deepEqual(keys("max editor width"), ["liveMaxWidth", "previewMaxWidth", "sourceMaxWidth", "splitMaxWidth"]);
   assert.deepEqual(keys("external browser"), ["externalLinkTarget"]);
@@ -77,7 +79,7 @@ test("Add vault and recent vaults are available from the Vault section and setti
 
 test("wiki appearance is separate from note and source editing", () => {
   const keys = id => visibleWikiSettings(id, "")[0].fields.map(field => field.key);
-  assert.deepEqual(keys("appearance"), ["theme", "colorMode", "fontFamily", "sidebarFontSize", "sidebarRowHeight", "coloredFolders", "folderBackgroundColors", "folderLines",
+  assert.deepEqual(keys("appearance"), ["theme", "colorMode", "fontFamily", "sidebarFontSize", "sidebarRowHeight", "coloredFolders", "folderBackgroundColors", "folderLines", "showFolderCounts",
     "tabFontSize", "tabHeight", "tabMaxWidth", "liveMaxWidth", "previewMaxWidth", "sourceMaxWidth", "splitMaxWidth"]);
   assert.deepEqual(keys("editor"), [
     "defaultView", "fontSize", "showFrontmatter", "foldHeadings", "showProperties", "excludeFileReferences",
@@ -130,6 +132,32 @@ test("vault appearance preserves old note preferences and excludes the shared ap
   assert.equal(invalid.coloredFolders, false);
   assert.equal(invalid.folderBackgroundColors, false);
   assert.equal(invalid.folderLines, false);
+});
+
+test("sidebar names separate the last extension and omit Markdown extensions", () => {
+  assert.deepEqual(explorerFileLabel("5 Levels of Delegation.png"), { name: "5 Levels of Delegation", extension: "PNG" });
+  assert.deepEqual(explorerFileLabel("photo.v2.JpG"), { name: "photo.v2", extension: "JPG" });
+  for (const suffix of [".md", ".MARKDOWN", ".mdx"]) {
+    assert.deepEqual(explorerFileLabel("Day.1" + suffix), { name: "Day.1", extension: "" });
+  }
+  for (const name of [".env", "README", "draft."]) {
+    assert.deepEqual(explorerFileLabel(name), { name, extension: "" });
+  }
+});
+
+test("sidebar folder counts are opt-in per vault and include visible notes in all subfolders", () => {
+  assert.equal(parseVaultSettings({}).showFolderCounts, false);
+  assert.equal(parseVaultSettings({ showFolderCounts: "true" }).showFolderCounts, false);
+  const saved = serializeVaultFile(parseVaultSettings({ showFolderCounts: true }));
+  assert.equal(parseVaultSettings(JSON.parse(saved)).showFolderCounts, true);
+  const notes = ["Root.md", "A/One.md", "A/B/Two.mdx", "A/B/C/Three.markdown", "A/Private/Four.md", "AB/Other.md"].map(path => ({ path }));
+  const counts = folderNoteCounts(notes, hiddenFileMatcher("A/Private/**"));
+  assert.equal(counts.get("A"), 3);
+  assert.equal(counts.get("A/B"), 2);
+  assert.equal(counts.get("A/B/C"), 1);
+  assert.equal(counts.get("AB"), 1);
+  assert.equal(counts.has("A/Private"), false);
+  assert.equal(folderNoteCounts(notes).get("A"), 4);
 });
 
 test("compact sidebar rows return after increasing and reducing the font size", () => {

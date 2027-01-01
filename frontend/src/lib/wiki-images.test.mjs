@@ -249,6 +249,27 @@ test("pasted image settings lead to the existing attachment folder", () => {
   assert.equal(parseVaultSettings(JSON.parse(serializeVaultFile(settings))).attachmentFolder, "Media/Screenshots");
 });
 
+test("wiki media paths stay literal inside Markdown emphasis and retain edit ranges", () => {
+  const path = "_Inbox_/attachments/1798846032237-1-image.png";
+  const raw = attachmentInsertion("", null, [path]).text.trim();
+  assert.equal(raw, "![[" + path + "]]");
+  const sized = imageToken(raw).resize(320);
+  const source = "## Spiral Model\r\n\r\n" + raw + "\r\n\r\n_See_ **" + sized + "** and `" + raw + "`";
+  const rendered = [];
+  const html = renderToStaticMarkup(createElement(Markdown, {
+    remarkPlugins: [remarkGfm, remarkWikiLinks],
+    rehypePlugins: [rehypeRaw, rehypeSanitize, markdownSections],
+    components: { img({ node, src }) {
+      const { start, end } = node.position;
+      rendered.push([src, source.slice(start.offset, end.offset)]);
+      return createElement("img", { src, alt: "" });
+    } },
+  }, source));
+  assert.deepEqual(rendered, [[path, raw], [path, sized]]);
+  assert.match(html, /<em>See<\/em> <strong><img /);
+  assert.ok(html.includes("<code>" + raw + "</code>"));
+});
+
 test("wiki images remain inline, distinct and editable after sanitizing Markdown", () => {
   const raw = "![[My pictures/screen.png|320]]";
   const source = "First " + raw + " and " + raw + "\n\n`" + raw + "`\n\n![[Other note]]";

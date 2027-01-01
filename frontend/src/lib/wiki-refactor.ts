@@ -1,14 +1,6 @@
 import { extractHeadings, noteTitle, parseFrontmatter, safeNoteFileName, slashPath } from "./wiki-links";
 import { writeFrontmatter } from "./wiki-properties";
 
-export function rewriteWikiTargets(text: string, rename: (target: string) => string | null) {
-  return text.replace(/(!)?\[\[([^\]|#\n]+)(#[^\]|\n]+)?(\|[^\]\n]+)?\]\]/g, (raw, embed: string | undefined, target: string, heading = "", alias = "") => {
-    const next = rename(target.trim());
-    if (!next) return raw;
-    return (embed ?? "") + "[[" + next + heading + alias + "]]";
-  });
-}
-
 export function rewriteTag(text: string, from: string, to: string) {
   const source = from.replace(/^#/, "");
   const dest = to.replace(/^#/, "");
@@ -99,17 +91,4 @@ export function formatMarkdownTable(text: string, line: number) {
     return "| " + cells.join(" | ") + " |";
   });
   return [...lines.slice(0, start), ...formatted, ...lines.slice(end + 1)].join("\n");
-}
-
-export function noteRenameTargets(fromPath: string, toPath: string) {
-  const from = slashPath(fromPath);
-  const to = slashPath(toPath);
-  const names = new Set([from, noteTitle(from), from.replace(/\.(md|markdown|mdx)$/i, "")]);
-  return (target: string) => {
-    const key = slashPath(target).replace(/^\.\//, "");
-    if (names.has(key) || names.has(noteTitle(key)) || key.toLowerCase() === noteTitle(from).toLowerCase()) {
-      return to.replace(/\.(md|markdown|mdx)$/i, "");
-    }
-    return null;
-  };
 }

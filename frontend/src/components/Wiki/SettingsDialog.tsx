@@ -132,6 +132,9 @@ function AppearancePreview({ settings }: Pick<Props, "settings">) {
             }}>
             <Folder id={id + "-" + name + "-icon"} size={iconSize} className={cn("shrink-0", !settings.coloredFolders && "text-sky-300/80")} />
             <span id={id + "-" + name + "-name"} className="truncate">{name}</span>
+            {settings.showFolderCounts && (
+              <span id={id + "-" + name + "-count"} className="ml-auto shrink-0 text-[0.8em] text-zinc-400 tabular-nums">{depth === 0 ? 12 : 3}</span>
+            )}
           </div>
         ))}
       </div>
@@ -169,6 +172,7 @@ function SettingRow({ field, settings, onChange }: Pick<Props, "settings" | "onC
         {("editorWidth" in field || ("min" in field && field.key !== "tabSize" && field.key !== "autoSaveDelay" && field.key !== "recoveryLimit")) &&
           <span id={id + "-unit"} className="ml-1 text-xs text-zinc-400">(px)</span>}
         {field.key === "fontSize" && <span id={id + "-hint"} className="block text-xs text-zinc-400">Live Preview and Reading</span>}
+        {field.key === "showFolderCounts" && <span id={id + "-hint"} className="block text-xs text-zinc-400">Count visible Markdown notes, including those in subfolders.</span>}
         {field.key === "splitMaxWidth" && <span id={id + "-hint"} className="block text-xs text-zinc-400">Both panes combined</span>}
         {rowHeight !== undefined && rowHeight > settings.sidebarRowHeight && (
           <span id={id + "-hint"} className="block text-xs text-zinc-400">

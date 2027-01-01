@@ -54,6 +54,7 @@ import {
   type ExplorerSearchOptions,
 } from "../../../lib/explorer-view";
 import { hiddenFileMatcher } from "../../../lib/file-globs";
+import { explorerFileLabel, folderNoteCounts } from "../../../lib/wiki-sidebar";
 import { statusMark } from "../../../lib/file-status";
 import { clipboardFilePaths, copyFilePaths, listDirectory } from "../../../lib/git-client";
 
@@ -92,6 +93,7 @@ type Props = {
     autoReveal: boolean;
     onToggleAutoReveal: () => void;
     hiddenFileGlobs?: string;
+    notesForCounts?: readonly { path: string }[];
     hideHeader?: boolean;
     indexing?: boolean;
     viewModeAction?: ReactNode;
@@ -176,6 +178,8 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
   const iconSize = appearance?.iconSize;
   const globs = chatFiles?.hiddenFileGlobs;
   const isHidden = useMemo(() => globs ? hiddenFileMatcher(globs) : undefined, [globs]);
+  const notesForCounts = chatFiles?.notesForCounts;
+  const counts = useMemo(() => notesForCounts && folderNoteCounts(notesForCounts, isHidden), [notesForCounts, isHidden]);
   // Keep the shared directory cache intact so toggling visibility needs no disk reads.
   const visibleEntries = useMemo(() => {
     if (!isHidden) return entries;
@@ -690,7 +694,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
     if (roots && fromLoc.rootId !== toLoc.rootId) return;
     setMoving(true);
     try {
-      await chatFiles.move([{ from, to }], () => renameProjectPath(project, from, to, [], replace));
+      await chatFiles.move([{ from, to }], updates => renameProjectPath(project, from, to, updates, replace));
       if (prevProjectKeyRef.current !== currentProjectKey) return;
       const destination = dirName(to);
       await load(dirName(from));
@@ -811,7 +815,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
         const to = folder ? folder + "/" + dest.name : dest.name;
         refresh.add(dirName(path));
         refresh.add(folder);
-        await chatFiles.move([{ from: path, to }], () => renameProjectPath(project, path, to, [], dest.replace));
+        await chatFiles.move([{ from: path, to }], updates => renameProjectPath(project, path, to, updates, dest.replace));
         moved.push(to);
       }
     } catch (caught) {
@@ -1133,6 +1137,8 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
   const renderNode = (entry: DirEntry, depth: number, showPath: boolean, nested = true) => {
     const path = entry.relativePath;
     const folder = entry.kind === "folder";
+    const { name, extension } = folder ? { name: entry.name, extension: "" } : explorerFileLabel(entry.name);
+    const count = folder && counts ? counts.get(path) ?? 0 : undefined;
     const currentFile = !folder && path === activeRowPath;
     const rowSelected = selectedPaths.includes(path);
     const background = backgroundFor?.(path);
@@ -1160,6 +1166,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
           data-explorer-drop={path}
           data-explorer-folder={folder ? "true" : "false"}
           role="treeitem"
+          aria-label={!renaming && !folder ? (showPath ? path : entry.name) : undefined}
           aria-current={currentFile || undefined}
           aria-expanded={folder ? isOpen : undefined}
           aria-selected={rowSelected}
@@ -1228,7 +1235,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
             ...explorerRowStyle(depth, appearance, folder && appearance?.coloredFolders ? folderPathColor(path) : undefined),
             ...background,
           }}
-          title={isRootFolder ? nodeLoc.rootProject : fileName(path) === path ? undefined : (roots ? `${rootMap.get(nodeLoc.rootId ?? "")?.name ?? ""}/${nodeLoc.relativePath}` : path)}
+          title={isRootFolder ? nodeLoc.rootProject : roots ? `${rootMap.get(nodeLoc.rootId ?? "")?.name ?? ""}/${nodeLoc.relativePath}` : path}
         >
           {showPath ? null : (
             <span id={domId("explorer-chevron", path)} style={{ width: iconSize }} className="flex w-3.5 shrink-0 items-center justify-center text-zinc-500">
@@ -1249,7 +1256,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
           ) : showPath ? (
             <>
               <span id={domId("explorer-name", path)} className={cn("min-w-0 max-w-[55%] truncate", mark?.className)}>
-                {entry.name}
+                {name}
               </span>
               {displayDirectory ? (
                 <span id={domId("explorer-dir", path)} dir="rtl" className="min-w-0 flex-1 truncate text-left text-[0.9em] text-zinc-500">
@@ -1261,7 +1268,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
             </>
           ) : (
             <span id={domId("explorer-name", path)} className={cn("min-w-0 flex-1 truncate", mark?.className)}>
-              {entry.name}
+              {name}
             </span>
           )}
           {((!renaming && (ignored || mark))) && (
@@ -1283,6 +1290,16 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
                   {mark.letter}
                 </span>
               ))}
+            </span>
+          )}
+          {!renaming && extension && (
+            <span id={domId("explorer-extension", path)} className="max-w-[35%] shrink-0 truncate text-[0.75em] font-semibold tracking-wide text-zinc-400/80 group-aria-selected:text-zinc-300">
+              {extension}
+            </span>
+          )}
+          {!renaming && count !== undefined && (
+            <span id={domId("explorer-count", path)} className="shrink-0 text-[0.8em] text-zinc-400 tabular-nums group-aria-selected:text-zinc-300">
+              {count}<span className="sr-only">{count === 1 ? " note" : " notes"}</span>
             </span>
           )}
         </div>

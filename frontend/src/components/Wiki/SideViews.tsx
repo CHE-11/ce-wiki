@@ -5,6 +5,8 @@ import type { SearchResponse } from "../../workers/wiki-search.worker";
 import { vaultSearch } from "@/lib/git-client";
 import { runDataviewQuery } from "@/lib/wiki-dataview";
 import { localGraphIds } from "@/lib/wiki-graph-layout";
+import { selectionStats } from "@/lib/wiki-file-info";
+import { joinPath } from "@/lib/paths";
 import {
   backlinks,
   brokenLinks,
@@ -343,16 +345,76 @@ export function BrokenLinksView({ notes, onOpen }: { notes: VaultNote[]; onOpen:
   );
 }
 
-export function OrphansView({ notes, onOpen }: { notes: VaultNote[]; onOpen: Open }) {
-  const rows = orphanNotes(notes);
+type OrphanProps = {
+  notes: VaultNote[];
+  files: { root: string; paths: string[]; failed?: boolean } | null;
+  excludeReferences: boolean;
+  onOpen: Open;
+};
+
+function OrphanFiles({ notes, files, onOpen }: Omit<OrphanProps, "excludeReferences">) {
+  const [result, setResult] = useState<{ paths: string[]; error?: boolean } | null>(null);
+  useEffect(() => {
+    setResult(null);
+    if (!files || files.failed) return;
+    let current = true;
+    void import("@/lib/wiki-orphans").then(({ orphanFiles }) => {
+      if (current) setResult({ paths: orphanFiles(notes, files.paths) });
+    }).catch(() => {
+      if (current) setResult({ paths: [], error: true });
+    });
+    return () => { current = false; };
+  }, [files, notes]);
+
+  if (files?.failed || result?.error) return <p className="text-xs text-amber-300">Could not check file references.</p>;
+  if (!files || !result) return <p className="text-xs text-zinc-400">Checking file references…</p>;
+  if (!result.paths.length) return <p id="wiki-orphan-files-empty" className="text-xs text-zinc-500">No orphan files.</p>;
+  return result.paths.map((path, index) => (
+    <button id={"wiki-orphan-file-" + index} key={path} type="button" title={path}
+      className="block w-full px-1 py-1 text-left text-xs break-all text-sky-300 hover:underline"
+      onClick={() => onOpen(joinPath(files.root, path))}>{path}</button>
+  ));
+}
+
+export function OrphansView({ notes, files, excludeReferences, onOpen }: OrphanProps) {
+  const [tab, setTab] = useState<"Notes" | "Files">("Notes");
+  const rows = useMemo(() => orphanNotes(notes), [notes]);
   return (
-    <div id="wiki-orphans-view" className="min-h-0 flex-1 overflow-auto p-2">
-      {rows.map((note, index) => (
-        <button id={"wiki-orphan-" + index} key={note.path} type="button" className="block w-full px-1 py-1 text-left text-xs text-sky-300 hover:underline" onClick={() => onOpen(note.absolute)}>{note.title}</button>
-      ))}
-      {!rows.length && <p id="wiki-orphans-empty" className="text-xs text-zinc-500">No orphan notes.</p>}
+    <div id="wiki-orphans-view" className="flex min-h-0 flex-1 flex-col">
+      <div role="tablist" aria-label="Orphans" className="flex shrink-0 border-b border-zinc-800 px-2">
+        {(["Notes", "Files"] as const).map(label => (
+          <button id={"wiki-orphans-" + label.toLowerCase()} key={label} type="button" role="tab"
+            aria-selected={tab === label} aria-controls="wiki-orphans-list" tabIndex={tab === label ? 0 : -1}
+            className={cn("flex-1 border-b-2 py-1.5 text-xs font-medium focus-visible:outline-sky-400",
+              tab === label ? "border-sky-400 text-zinc-100" : "border-transparent text-zinc-400 hover:text-zinc-200")}
+            onClick={() => setTab(label)}
+            onKeyDown={event => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const next = label === "Notes" ? "Files" : "Notes";
+              setTab(next);
+              document.getElementById("wiki-orphans-" + next.toLowerCase())?.focus();
+            }}>{label}</button>
+        ))}
+      </div>
+      <div key={tab} id="wiki-orphans-list" role="tabpanel" aria-labelledby={"wiki-orphans-" + tab.toLowerCase()}
+        className="min-h-0 flex-1 overflow-auto p-2">
+        {tab === "Files" ? <OrphanFiles notes={notes} files={files} onOpen={onOpen} /> : rows.length ? rows.map((note, index) => (
+          <button id={"wiki-orphan-" + index} key={note.path} type="button" title={note.path}
+            className="group flex w-full items-center justify-between gap-2 px-1 py-1 text-left text-xs text-sky-300"
+            onClick={() => onOpen(note.absolute)}>
+            <span className="min-w-0 break-words group-hover:underline">{note.title}</span>
+            <OrphanWordCount text={note.text} exclude={excludeReferences} />
+          </button>
+        )) : <p id="wiki-orphans-empty" className="text-xs text-zinc-500">No orphan notes.</p>}
+      </div>
     </div>
   );
+}
+
+function OrphanWordCount({ text, exclude }: { text: string; exclude: boolean }) {
+  const count = useMemo(() => selectionStats(text, exclude).words, [text, exclude]);
+  return <span className="shrink-0 text-[10px] text-zinc-400 tabular-nums">{count.toLocaleString()} {count === 1 ? "word" : "words"}</span>;
 }
 
 export function TrashView({ items, onRestore }: { items: { name: string; path: string }[]; onRestore: (path: string) => void }) {

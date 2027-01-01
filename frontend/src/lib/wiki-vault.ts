@@ -109,6 +109,7 @@ export type VaultSettings = {
   coloredFolders: boolean;
   folderBackgroundColors: boolean;
   folderLines: boolean;
+  showFolderCounts: boolean;
   tabFontSize: number;
   tabHeight: number;
   tabMaxWidth: number;
@@ -195,6 +196,7 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   coloredFolders: false,
   folderBackgroundColors: false,
   folderLines: false,
+  showFolderCounts: false,
   tabFontSize: 12,
   tabHeight: 36,
   tabMaxWidth: 192,
@@ -507,6 +509,7 @@ export function parseVaultSettings(raw: unknown, legacyTabs?: LegacyVaultTabSize
     coloredFolders: asBool(data.coloredFolders, DEFAULT_VAULT_SETTINGS.coloredFolders),
     folderBackgroundColors: asBool(data.folderBackgroundColors, DEFAULT_VAULT_SETTINGS.folderBackgroundColors),
     folderLines: asBool(data.folderLines, DEFAULT_VAULT_SETTINGS.folderLines),
+    showFolderCounts: asBool(data.showFolderCounts, DEFAULT_VAULT_SETTINGS.showFolderCounts),
     tabFontSize: Math.round(asNumber(data.tabFontSize ?? legacyTabs?.knowledgeFontSize, DEFAULT_VAULT_SETTINGS.tabFontSize, 10, 20)),
     tabHeight: Math.round(asNumber(data.tabHeight ?? legacyTabs?.knowledgeHeight, DEFAULT_VAULT_SETTINGS.tabHeight, 28, 60)),
     tabMaxWidth: Math.round(asNumber(data.tabMaxWidth ?? legacyTabs?.knowledgeMaxWidth, DEFAULT_VAULT_SETTINGS.tabMaxWidth, 96, 400)),

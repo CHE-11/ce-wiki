@@ -60,6 +60,7 @@ export const wikiSettingsSections = [
       { id: "colored-folders", key: "coloredFolders", label: "Colored folders" },
       { id: "folder-background-colors", key: "folderBackgroundColors", label: "Folder background colors", keywords: "sidebar explorer tree gradient files" },
       { id: "folder-lines", key: "folderLines", label: "Folder lines", keywords: "sidebar explorer tree indent guides" },
+      { id: "show-folder-counts", key: "showFolderCounts", label: "Show folder counts", keywords: "sidebar explorer tree markdown notes subfolders" },
       { id: "tab-font-size", key: "tabFontSize", label: "Tab font size", group: "Tabs", min: 10, max: 20, keywords: "tabs text" },
       { id: "tab-height", key: "tabHeight", label: "Tab height", min: 28, max: 60, keywords: "tabs" },
       { id: "tab-max-width", key: "tabMaxWidth", label: "Tab max width", min: 96, max: 400, step: 8, keywords: "tabs maximum" },

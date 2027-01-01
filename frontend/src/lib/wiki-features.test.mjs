@@ -13,7 +13,7 @@ const { applyTemplate, uniqueNoteName } = await import("./wiki-templates.ts");
 const { insertNoteBlock, registerNoteEditor } = await import("./wiki-editors.ts");
 const { forceLayout, localGraphIds } = await import("./wiki-graph-layout.ts");
 const { bindWikiMouseNav, bindWikiTabScroll, emptyNav, moveNav, pushNav } = await import("./wiki-nav.ts");
-const { extractSelection, formatMarkdownTable, mergeNotes, rewriteTag, rewriteWikiTargets, splitNoteByHeadings } = await import("./wiki-refactor.ts");
+const { extractSelection, formatMarkdownTable, mergeNotes, rewriteTag, splitNoteByHeadings } = await import("./wiki-refactor.ts");
 const { buildNote, brokenLinks, linkNotes, orphanNotes, otherVaultFiles } = await import("./wiki-index.ts");
 hooks.deregister();
 
@@ -213,8 +213,7 @@ test("mouse navigation retraces headings and previously visited tabs in visit or
   assert.equal(moveNav(nav, 1), null);
 });
 
-test("refactor helpers rewrite links, tags and notes", () => {
-  assert.equal(rewriteWikiTargets("See [[Alpha]] and ![[Alpha#Head]]", target => target === "Alpha" ? "Projects/Alpha" : null), "See [[Projects/Alpha]] and ![[Projects/Alpha#Head]]");
+test("refactor helpers rewrite tags and notes", () => {
   assert.match(rewriteTag("---\ntags: [work]\n---\n#work\n", "work", "job"), /#job/);
   const extracted = extractSelection("Hello world", 6, 11, "World");
   assert.equal(extracted.source, "Hello [[World]]");

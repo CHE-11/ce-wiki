@@ -125,5 +125,15 @@ export function useVault({ root, visible, docs, hidden, onError, onChanged }: Op
     return () => window.clearTimeout(timer);
   }, [docs]);
 
-  return { notes, notesRef, indexing, revision, refresh };
+  /** A move must never write the unsaved draft overlay to disk. */
+  async function savedNotes() {
+    if (!disk.current.loaded) await refresh();
+    else await working.current;
+    if (!disk.current.loaded || disk.current.root !== root || latest.current.root !== root) {
+      throw new Error("Wait for the vault to finish loading before moving files.");
+    }
+    return disk.current.notes;
+  }
+
+  return { notes, notesRef, indexing, revision, refresh, savedNotes };
 }

@@ -1,6 +1,6 @@
-import { type MoveOpenFiles, fileName, joinPath, projectKey } from "../../../lib/paths";
+import { type MoveOpenFiles, fileName, joinPath, movedPaths, projectKey } from "../../../lib/paths";
 import { messageOf } from "../../../lib/tree";
-import { renameProjectPath, statPath } from "../../../lib/workbench-client";
+import { type ImportUpdate, renameProjectPath, statPath } from "../../../lib/workbench-client";
 
 export type BatchFile = { rootProject: string; relativePath: string; isFolder: boolean };
 
@@ -62,17 +62,26 @@ export async function batchRename(files: BatchFile[], text: string, moveOpenFile
   }
   return apply();
 
-  async function apply() {
+  async function apply(updates: ImportUpdate[] = []) {
     const history: { root: string; from: string; to: string }[] = [];
-    async function move(root: string, from: string, to: string) {
-      await renameProjectPath(root, from, to);
+    async function move(root: string, from: string, to: string, edits?: ImportUpdate[]) {
+      await renameProjectPath(root, from, to, edits);
       history.push({ root, from, to });
     }
     try {
       // Finish child swaps before moving their parent. Rollback restores parents first.
+      // Commit the link edits with the very last rename. Until then the last
+      // source (and its descendants) still lives under its temporary name.
+      const last = plans.at(-1)?.at(-1);
+      const staged = movedPaths(plans.flat().map(step => ({
+        from: step.from, to: step === last ? step.temp : step.to,
+      })), () => {});
       for (const plan of plans) {
         for (const { root, from, temp } of plan) await move(root, from, temp);
-        for (const { root, temp, to } of plan) await move(root, temp, to);
+        for (const step of plan) {
+          const edits = step === last ? updates.map(edit => ({ ...edit, path: staged(edit.path) })) : undefined;
+          await move(step.root, step.temp, step.to, edits);
+        }
       }
     } catch (error) {
       const failures = [];

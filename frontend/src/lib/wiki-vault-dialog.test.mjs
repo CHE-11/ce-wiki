@@ -406,7 +406,9 @@ test("the Wiki sidebar preview scales folder icons and compact rows with text an
     assert.ok(project?.includes("height:" + row + "px"), html);
     assert.doesNotMatch(html, /background-image:/);
     assert.doesNotMatch(html, /tree-folder-bg/);
-    const enabled = renderToStaticMarkup(createElement(Preview, { settings: { ...settings, folderLines: true, folderBackgroundColors: true } }));
+    assert.doesNotMatch(html, /wiki-settings-preview-Projects-count/);
+    const enabled = renderToStaticMarkup(createElement(Preview, { settings: { ...settings, folderLines: true, folderBackgroundColors: true, showFolderCounts: true } }));
+    assert.match(enabled, /id="wiki-settings-preview-Projects-count"[^>]*>\d+<\/span>/);
     assert.equal(enabled.match(/tree-folder-bg/g)?.length, 2);
     assert.match(enabled, /id="wiki-settings-preview-Projects"[^>]*--tree-indent:calc\(0 \* var\(--explorer-indent\)\)/);
     assert.match(enabled, /id="wiki-settings-preview-Journal"[^>]*--tree-indent:calc\(1 \* var\(--explorer-indent\)\)/);

@@ -100,7 +100,38 @@ function rewrite(node: MdNode, source: string) {
   node.children = children;
 }
 
-export function remarkWikiLinks() {
+type InlineState = (code: number | null) => InlineState | undefined;
+type InlineEffects = {
+  enter(type: "data"): void;
+  consume(code: number): void;
+  exit(type: "data"): void;
+};
+
+// Keep ![[...]] together until splitText runs. Otherwise Markdown turns
+// _Inbox_ into emphasis, splitting the path across several sibling nodes.
+function tokenizeEmbed(effects: InlineEffects, ok: InlineState, nok: InlineState): InlineState {
+  const opener = "![[";
+  let index = 0;
+  return function scan(code) {
+    if (code === null || code < 0) return nok(code);
+    if (index < opener.length && code !== opener.charCodeAt(index)) return nok(code);
+    if (index === 0) effects.enter("data");
+    effects.consume(code);
+    index++;
+    if (code !== 93 /* ] */) return scan;
+    return next => {
+      if (next !== 93 || index === opener.length + 1) return nok(next);
+      effects.consume(next);
+      effects.exit("data");
+      // Let Markdown handle ordinary images with a bracketed alt label.
+      return after => after === 40 /* ( */ || after === 91 /* [ */ ? nok(after) : ok(after);
+    };
+  };
+}
+
+export function remarkWikiLinks(this: { data(): object }) {
+  const data: { micromarkExtensions?: unknown[] } = this.data();
+  (data.micromarkExtensions ??= []).push({ text: { 33: { tokenize: tokenizeEmbed } } });
   return (tree: MdNode, file: { value: string | Uint8Array }) => rewrite(tree, String(file.value));
 }
 

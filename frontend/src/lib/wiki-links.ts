@@ -243,23 +243,7 @@ export function extractBlocks(text: string): NoteBlock[] {
 }
 
 export function resolveWikiLink(from: string, target: string, notes: readonly string[], aliases: Record<string, string> = {}) {
-  const wanted = slashPath(target).replace(/^\.\//, "").trim();
-  if (!wanted) return slashPath(from);
-  const catalog = notes.map(slashPath);
-  const fromDir = slashPath(from).split("/").slice(0, -1).join("/");
-  const names = [wanted, NOTE_EXT.test(wanted) ? wanted : wanted + ".md", NOTE_EXT.test(wanted) ? wanted : wanted + ".markdown"];
-  const relative = fromDir ? names.map(name => fromDir + "/" + name) : names;
-  for (const candidate of [...relative, ...names]) {
-    const hit = catalog.find(path => path.toLowerCase() === candidate.toLowerCase());
-    if (hit) return hit;
-  }
-  const aliasHit = aliases[wanted.toLowerCase()] ?? aliases[noteTitle(wanted).toLowerCase()];
-  if (aliasHit) return aliasHit;
-  const title = noteTitle(wanted).toLowerCase();
-  const matches = catalog.filter(path => noteTitle(path).toLowerCase() === title);
-  if (!matches.length) return null;
-  const sameFolder = matches.find(path => path.split("/").slice(0, -1).join("/") === fromDir);
-  return sameFolder ?? matches.slice().sort((left, right) => left.length - right.length || left.localeCompare(right))[0];
+  return wikiResolver(notes, aliases)(from, target);
 }
 
 /** `resolveWikiLink` for many links over the same notes. Each lookup takes the same short time in any vault size. */
@@ -275,18 +259,25 @@ export function wikiResolver(notes: readonly string[], aliases: Record<string, s
     if (same) same.push(path);
     else titles.set(title, [path]);
   }
-  return (from: string, target: string) => {
-    const wanted = slashPath(target).replace(/^\.\//, "").trim();
+  return (from: string, target: string, exact = false) => {
+    let raw = slashPath(target).trim();
+    if (raw.startsWith("../")) {
+      const relative = vaultTarget(from, raw);
+      if (!relative) return null;
+      raw = "/" + relative;
+    }
+    const wanted = raw.replace(/^\.?\//, "");
     if (!wanted) return slashPath(from);
-    const fromDir = slashPath(from).split("/").slice(0, -1).join("/");
-    const names = NOTE_EXT.test(wanted) ? [wanted] : [wanted, wanted + ".md", wanted + ".markdown"];
+    const fromDir = raw.startsWith("/") ? "" : slashPath(from).split("/").slice(0, -1).join("/");
+    const names = NOTE_EXT.test(wanted) ? [wanted] : [wanted, wanted + ".md", wanted + ".markdown", wanted + ".mdx"];
     for (const candidate of [...(fromDir ? names.map(name => fromDir + "/" + name) : []), ...names]) {
       const hit = paths.get(candidate.toLowerCase());
       if (hit) return hit;
     }
+    if (exact) return null;
     const title = noteTitle(wanted).toLowerCase();
     const alias = aliases[wanted.toLowerCase()] ?? aliases[title];
-    if (alias) return alias;
+    if (typeof alias === "string") return alias;
     const matches = titles.get(title);
     if (!matches) return null;
     return matches.find(path => path.split("/").slice(0, -1).join("/") === fromDir)
@@ -416,21 +407,36 @@ export function resolveNoteLink(from: string, href: string, notes: readonly stri
   const path = (hash < 0 ? href : href.slice(0, hash)).split("?")[0];
   const heading = hash < 0 ? "" : href.slice(hash + 1);
   if (!path) return heading ? { kind: "heading", heading } : null;
-  if (path.startsWith("//") || /[:\x00-\x1f]/.test(path)) return null;
+  const target = markdownTarget(from, path);
+  if (!target) return null;
   try {
-    const decoded = decodeURIComponent(path).replaceAll("\\", "/");
-    const parts = decoded.startsWith("/") ? [] : slashPath(from).split("/").slice(0, -1);
-    for (const part of decoded.split("/")) {
-      if (!part || part === ".") continue;
-      if (part === "..") {
-        if (!parts.pop()) return null;
-      } else parts.push(part);
-    }
-    const target = parts.join("/");
-    return { kind: "note", path: resolveWikiLink(from, target, notes, aliases), heading: heading ? decodeURIComponent(heading) : "", target };
+    const resolve = wikiResolver(notes, aliases);
+    const resolved = resolve("", target, true) ?? resolve(from, target);
+    return { kind: "note", path: resolved, heading: heading ? decodeURIComponent(heading) : "", target };
   } catch {
     return null;
   }
+}
+
+/** Normalize the path part of a Markdown URL within the vault. */
+export function markdownTarget(from: string, path: string) {
+  try {
+    return vaultTarget(from, slashPath(decodeURIComponent(path)));
+  } catch {
+    return null;
+  }
+}
+
+function vaultTarget(from: string, path: string) {
+  if (!path || path.startsWith("//") || /[:\x00-\x1f]/.test(path)) return null;
+  const parts = path.startsWith("/") ? [] : slashPath(from).split("/").slice(0, -1);
+  for (const part of path.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (!parts.pop()) return null;
+    } else parts.push(part);
+  }
+  return parts.join("/");
 }
 
 export function safeNoteFileName(name: string) {
