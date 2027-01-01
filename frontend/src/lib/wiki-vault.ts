@@ -635,7 +635,7 @@ export function parseVaultWorkspace(raw: unknown): VaultWorkspace {
     chatWidth,
     chatAgent: asString(data.chatAgent, DEFAULT_VAULT_WORKSPACE.chatAgent),
     chatModel: asString(data.chatModel, DEFAULT_VAULT_WORKSPACE.chatModel),
-    chatSession: typeof data.chatSession === "string" && isVaultSession(data.chatSession) ? data.chatSession : DEFAULT_VAULT_WORKSPACE.chatSession,
+    chatSession: typeof data.chatSession === "string" && (isVaultSession(data.chatSession) || /^legacy-[01]-[a-zA-Z0-9_-]+$/.test(data.chatSession)) ? data.chatSession : DEFAULT_VAULT_WORKSPACE.chatSession,
   };
 }
 

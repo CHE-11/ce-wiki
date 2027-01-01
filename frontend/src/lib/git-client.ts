@@ -1,8 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
-  AgentModelGroup,
   AppSettings,
-  CatalogGroupPayload,
   CliOpen,
   ClipboardFilePaths,
   DirEntry,
@@ -10,7 +8,6 @@ import type {
   ExplorerIgnoreEntry,
   ExplorerIgnoreMark,
   RevealInExplorerOptions,
-  SessionModelCatalog,
   VaultHit,
   VaultRun,
   VaultRunText,
@@ -76,30 +73,6 @@ export function workspaceState() {
 
 export function saveWorkspaceState(state: Record<string, unknown>) {
   return invoke<void>("save_workspace_state", { state });
-}
-
-export async function listAgentModels(refresh = false): Promise<AgentModelGroup[]> {
-  const groups = await invoke<CatalogGroupPayload[]>("list_agent_models", { refresh });
-  return groups.map(group => ({
-    agent: group.agent,
-    models: group.models.map(row => ({
-      ...row,
-      inputPerMillion: row.inputPerMillion ?? Number.NaN,
-      outputPerMillion: row.outputPerMillion ?? Number.NaN,
-    })),
-  }));
-}
-
-let pendingAdvertisedModels: Promise<SessionModelCatalog[]> | null = null;
-
-export function agentAdvertisedModels() {
-  return pendingAdvertisedModels ??= invoke<SessionModelCatalog[]>("agent_advertised_models")
-    .finally(() => { pendingAdvertisedModels = null; });
-}
-
-/** Starts the agent in a temp folder and returns the models it advertises. Takes seconds; npx adapters can take longer. */
-export function probeAgentModels(agent: string) {
-  return invoke<SessionModelCatalog>("probe_agent_models", { agent });
 }
 
 /** Brings the vault's local search index up to date. `paths` are the changed files; leave them out to check the whole vault. */

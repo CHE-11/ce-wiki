@@ -134,7 +134,6 @@ pub(crate) struct FileText {
     pub current: Option<String>,
 }
 
-#[cfg(test)]
 #[derive(Debug, Deserialize)]
 pub(crate) struct Change {
     pub path: String,
@@ -346,6 +345,19 @@ fn current(root: &Path, path: &str) -> Result<Option<Body>, String> {
     }
 }
 
+fn create(root: &Path, path: &str, body: &Body) -> Result<(), String> {
+    use std::io::Write;
+    let file = fs_edit::resolve(root, path)?;
+    std::fs::create_dir_all(file.parent().ok_or("Missing parent folder.")?).map_err(|e| e.to_string())?;
+    let mut output = std::fs::File::create_new(&file).map_err(|e| e.to_string())?;
+    if let Err(e) = output.write_all(&body.0) {
+        drop(output);
+        let _ = std::fs::remove_file(file);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
 fn put(root: &Path, path: &str, body: &Body) -> Result<(), String> {
     let file = fs_edit::resolve(root, path)?;
     if let Some(parent) = file.parent() {
@@ -381,7 +393,7 @@ fn restore(root: &Path, file: &Entry) -> Result<(), String> {
             if current(root, from)?.is_some() {
                 return Err(format!("{from} exists again."));
             }
-            put(root, from, file.before.as_ref().ok_or("The earlier text is missing.")?)?;
+            create(root, from, file.before.as_ref().ok_or("The earlier text is missing.")?)?;
             delete(root, &file.path)
         }
     }
@@ -418,7 +430,6 @@ pub(super) fn text(store: &Path, root: &Path, id: &str, path: &str) -> Result<Fi
     Ok(FileText { before: shown(file.before.as_ref()), after: shown(file.after.as_ref()), current: shown(current(root, path)?.as_ref()) })
 }
 
-#[cfg(test)]
 fn unix(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
@@ -426,6 +437,10 @@ fn unix(text: &str) -> String {
 #[cfg(test)]
 /// Writes a batch as one run. Every note is checked first, and a failure part way puts back what was written.
 pub(super) fn apply(store: &Path, root: &Path, id: &str, label: &str, changes: Vec<Change>) -> Result<Run, String> {
+    commit(store, root, id, label, changes, None, None)
+}
+
+pub(super) fn commit(store: &Path, root: &Path, id: &str, label: &str, changes: Vec<Change>, chat: Option<String>, rename_to: Option<String>) -> Result<Run, String> {
     let path = record_path(store, id)?;
     let _guard = guard();
     if path.exists() {
@@ -460,6 +475,11 @@ pub(super) fn apply(store: &Path, root: &Path, id: &str, label: &str, changes: V
         if before == after {
             continue;
         }
+        if let Some(to) = &rename_to {
+            if kind != Kind::Deleted || current(root, to)?.is_some() { return Err("Choose an unused destination.".into()); }
+            files.push(Entry { path: to.clone(), kind: Kind::Renamed, from: Some(name), yours: false, undone: false, trash: None, after: before.clone(), before });
+            continue;
+        }
         let bin = (kind == Kind::Deleted).then(|| format!("{trash}/{}__{}", now(), name.replace('/', "__")));
         files.push(Entry { path: name, kind, from: None, yours: false, undone: false, trash: bin, before, after });
     }
@@ -467,15 +487,26 @@ pub(super) fn apply(store: &Path, root: &Path, id: &str, label: &str, changes: V
         return Err("There is nothing to change.".into());
     }
     let mut record = Record {
-        id: id.into(), label: label.into(), chat: None, started_at: now(), finished_at: Some(now()), late: false, partial: false, yours: HashSet::new(), files,
+        id: id.into(), label: label.into(), chat, started_at: now(), finished_at: Some(now()), late: false, partial: false, yours: HashSet::new(), files,
     };
     // Saved first, so a crash part way can still be undone.
     write(&path, &record)?;
     for at in 0..record.files.len() {
         let file = &record.files[at];
         let written = match &file.after {
+            Some(after) if file.kind == Kind::Renamed => {
+                let from = file.from.as_ref().unwrap();
+                create(root, &file.path, after).and_then(|()| {
+                    if current(root, from).ok().flatten() != file.before {
+                        let _ = delete(root, &file.path);
+                        return Err("The original note changed.".into());
+                    }
+                    delete(root, from).inspect_err(|_| { let _ = delete(root, &file.path); })
+                })
+            }
+            Some(after) if file.kind == Kind::Created => create(root, &file.path, after),
             Some(after) => put(root, &file.path, after),
-            None => put(root, file.trash.as_ref().unwrap(), file.before.as_ref().unwrap()).and_then(|()| delete(root, &file.path)),
+            None => create(root, file.trash.as_ref().unwrap(), file.before.as_ref().unwrap()).and_then(|()| delete(root, &file.path)),
         };
         if let Err(error) = written {
             let stuck: Vec<Entry> = record.files.drain(..at).filter(|file| restore(root, file).is_err()).collect();

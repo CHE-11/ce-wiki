@@ -1,5 +1,5 @@
 import type { NoteRange } from "./wiki-editors";
-import { isVaultNote, resolveWikiLink, slashPath } from "./wiki-links";
+import { isVaultNote, resolveWikiLink, slashPath, splitFrontmatter } from "./wiki-links";
 import { mediaInfo } from "./media-types";
 
 /** Wiki paths start at the vault root. Ordinary Markdown URLs are relative to the note. */
@@ -58,13 +58,26 @@ export function imageToken(raw: string) {
   };
 }
 
-export function attachmentInsertion(text: string, range: NoteRange | null, paths: string[]) {
-  const start = range?.start ?? text.length;
-  const end = range?.end ?? start;
-  const links = paths.map(path => (mediaInfo(path) || isVaultNote(path) ? "!" : "") + "[[" + path + "]]");
+function attachmentLink(path: string, paste: boolean) {
+  const media = !!mediaInfo(path);
+  // A wiki token cannot represent literal heading, alias or bracket delimiters.
+  if (/[#\[\]|\x60<>*]/.test(path)) {
+    const url = path.split("/").map(part => encodeURIComponent(part).replaceAll("(", "%28").replaceAll(")", "%29")).join("/");
+    const label = path.replace(/([\\\[\]*_\x60<>])/g, "\\$1");
+    return (media ? "!" : "") + "[" + label + "](/" + url + ")";
+  }
+  return (media || (paste && isVaultNote(path)) ? "!" : "") + "[[" + path + "]]";
+}
+
+export function attachmentInsertion(text: string, range: NoteRange | null, paths: string[], mode: "paste" | "drop" = "paste") {
+  const start = Math.max(range?.start ?? text.length, splitFrontmatter(text)?.end ?? 0);
+  const end = mode === "drop" ? start : Math.max(start, range?.end ?? start);
+  const links = paths.map(path => attachmentLink(path, mode === "paste"));
   const before = text.slice(0, start);
   const after = text.slice(end);
-  const prefix = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
-  const suffix = after.startsWith("\n\n") ? "" : !after || after.startsWith("\n") ? "\n" : "\n\n";
-  return { start, end, text: prefix + links.join("\n\n") + suffix };
+  const newline = text.includes("\r\n") ? "\r\n" : "\n";
+  const gap = newline + newline;
+  const prefix = !before || before.endsWith(gap) ? "" : before.endsWith(newline) ? newline : gap;
+  const suffix = after.startsWith(gap) ? "" : !after || after.startsWith(newline) ? newline : gap;
+  return { start, end, text: prefix + links.join(gap) + suffix };
 }

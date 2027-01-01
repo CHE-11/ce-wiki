@@ -1,18 +1,17 @@
-import { Check, Eye, PencilLine, Sparkles } from "lucide-react";
+import { Check, Eye, PencilLine } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import type { ThinkingMode } from "../../../../types/git";
 import { THINKING_LEVELS, thinkingAllowed } from "@/lib/agent-models";
 import { cn } from "@/lib/cn";
 import { domId } from "@/lib/tree";
-import { AgentBrandIcon, hasAgentBrand } from "../Agent/AgentBrandIcon";
-import type { useAgentComposerModels } from "../Agent/useAgentComposerModels";
+import type { GatewayModel } from "@/lib/gateway-client";
 import { ContextMenu, ContextMenuItem } from "../ContextMenu";
 import { ModelCombobox } from "../Settings/ModelCombobox";
 import { ThinkingLevelIcon, thinkingLevelColor } from "../ThinkingLevelIcon";
 
 const modes = [
   { value: "read-project-strict", label: "Read", icon: Eye, color: "text-sky-300", hint: "Read notes without editing them" },
-  { value: "edit-project-ask", label: "Edit", icon: PencilLine, color: "text-violet-300", hint: "Allow edits to notes in this vault" },
+  { value: "edit-project-ask", label: "Edit", icon: PencilLine, color: "text-violet-300", hint: "Ask before changing Markdown notes in this vault" },
 ] as const;
 
 export type WikiAccess = typeof modes[number]["value"];
@@ -82,18 +81,16 @@ function Picker<T extends string | null>({ id, label, value, options, onChange, 
   );
 }
 
-export function ChatControls({ agents, labelOf, agent, model, catalog, modelsLoading, offered, saved, override, access, running,
-  onAgent, onModel, onThinking, onAccess }: Pick<ReturnType<typeof useAgentComposerModels>, "catalog" | "modelsLoading"> & {
-  agents: string[];
-  labelOf: (agent: string) => string;
-  agent: string;
+export function ChatControls({ model, catalog, modelsLoading, offered, saved, override, access, running,
+  onModel, onThinking, onAccess }: {
+  catalog: GatewayModel[];
+  modelsLoading: boolean;
   model: string;
   offered: ThinkingMode[] | null;
   saved: ThinkingMode | null;
   override: ThinkingMode | null;
   access: WikiAccess;
   running: boolean;
-  onAgent: (agent: string) => void;
   onModel: (model: string) => void;
   onThinking: (level: ThinkingMode | null) => void;
   onAccess: (access: WikiAccess) => void;
@@ -101,16 +98,11 @@ export function ChatControls({ agents, labelOf, agent, model, catalog, modelsLoa
   const savedLabel = THINKING_LEVELS.find(level => level.id === saved)?.label;
   return (
     <div id="wiki-chat-controls" key={running ? "running" : "idle"} className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
-      <Picker id="wiki-chat-provider" label="Provider" value={agent} disabled={running || !agents.length}
-        iconOnly onChange={onAgent} options={(agents.length ? agents : [agent]).map(value => ({
-          value, label: labelOf(value),
-          icon: id => hasAgentBrand(value) ? <AgentBrandIcon id={id} agent={value} /> : <Sparkles id={id} size={14} className="text-violet-300" />,
-        }))} />
       <div id="wiki-chat-model" className="min-w-20 max-w-40 basis-20 grow [&_button]:max-w-full [&_button:focus-visible]:ring-2 [&_button:focus-visible]:ring-sky-400">
         <ModelCombobox id="wiki-chat-model-picker" value={model} models={catalog} loading={modelsLoading}
-          disabled={running} compact title={model || "Default model"} emptyLabel="Default model" onChange={onModel} />
+          allowCustom={false} disabled={running || !catalog.length} compact title={model || "Choose model"} emptyLabel="Choose model" onChange={onModel} />
       </div>
-      <Picker<ThinkingMode | null> id="wiki-chat-thinking" label="Thinking level" value={override}
+      {offered?.length ? <Picker<ThinkingMode | null> id="wiki-chat-thinking" label="Thinking level" value={override}
         disabled={running} onChange={onThinking} options={[
           { value: null, buttonLabel: savedLabel, label: savedLabel ? "Default (" + savedLabel + ")" : "Default",
             icon: id => <ThinkingLevelIcon id={id} level={saved} size={14} />, color: thinkingLevelColor(saved) },
@@ -120,7 +112,7 @@ export function ChatControls({ agents, labelOf, agent, model, catalog, modelsLoa
               icon: (id: string) => <ThinkingLevelIcon id={id} level={value} size={14} />,
               hint: disabled ? label + " is unavailable for this model" : label + " thinking for this chat" };
           }),
-        ]} />
+        ]} /> : null}
       <Picker id="wiki-chat-access" label="Mode" value={access} disabled={running} onChange={onAccess}
         options={modes.map(({ icon: Icon, ...mode }) => ({ ...mode, icon: id => <Icon id={id} size={14} /> }))} />
     </div>

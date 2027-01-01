@@ -1,6 +1,6 @@
 [package]
 name = "ce-wiki"
-version = "0.1.9"
+version = "0.1.10"
 description = "A local Markdown wiki with linked notes and vault chat"
 edition = "2024"
 
@@ -33,6 +33,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 uuid = { version = "1", features = ["v4", "serde"] }
 serde_yaml = "0.9"
+tokio = { version = "1", features = ["sync", "macros", "time"] }
 tauri = { version = "2", features = ["image-ico", "image-png", "devtools", "unstable"] }
 tray-icon = { version = "0.25.1", default-features = false }
 url = "2.5.9"
@@ -68,6 +69,5 @@ debug = false
 
 # Cargo's release defaults already optimize and compile crates in parallel.
 [profile.release]
-# Not "abort". One agent's defect would end the daemon and every other chat with it.
 panic = "unwind"
 strip = true

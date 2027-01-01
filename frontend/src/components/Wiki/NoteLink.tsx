@@ -23,8 +23,9 @@ function linkAppearance(settings: LinkSettings, external: boolean, missing = fal
   };
 }
 
-export function NoteLink({ href, children, missing, className, ...props }: ComponentPropsWithoutRef<"a"> & { missing?: boolean }) {
+export function NoteLink({ href, children, missing, editing, className, ...props }: ComponentPropsWithoutRef<"a"> & { missing?: boolean; editing?: boolean }) {
   const appearance = linkAppearance(useContext(NoteLinkSettings), isExternalNoteLink(href ?? ""), missing);
+  if (editing) return <span className={cn("contents", appearance.className)}>{children}</span>;
   return (
     <a {...props} href={href} className={cn(appearance.className, className)}>
       {children}{href && appearance.icon}

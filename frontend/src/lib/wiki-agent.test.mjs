@@ -9,7 +9,7 @@ const hooks = registerHooks({
     return next(name.startsWith("./") && !name.endsWith(".ts") ? name + ".ts" : name, context);
   },
 });
-const { applyWikiEvent, composeWikiPrompt, parseSkillMarkdown, skillsCatalogPrompt } = await import("./wiki-agent.ts");
+const { appendReply, composeWikiPrompt, parseSkillMarkdown, skillsCatalogPrompt } = await import("./wiki-agent.ts");
 hooks.deregister();
 
 test("skill front matter supplies the catalog name and can disable a skill", () => {
@@ -36,13 +36,10 @@ test("writing prompt carries skills, the current note, and the user's words", ()
   assert.match(prompt, /write, read, and learn/);
 });
 
-test("stream chunks join into one reply and tool updates keep the title", () => {
-  let items = applyWikiEvent([], { turnId: "t1", message: { params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "Hello" } } } } });
-  items = applyWikiEvent(items, { turnId: "t1", message: { params: { update: { sessionUpdate: "agent_message_chunk", content: { text: " there" } } } } });
-  items = applyWikiEvent(items, { turnId: "t1", message: { params: { update: { sessionUpdate: "tool_call", toolCallId: "edit-1", title: "Edit note", status: "pending" } } } });
-  items = applyWikiEvent(items, { turnId: "t1", message: { params: { update: { sessionUpdate: "tool_call_update", toolCallId: "edit-1", status: "completed" } } } });
-  assert.equal(items[0].kind, "message");
-  assert.equal(items[0].kind === "message" ? items[0].text : "", "Hello there");
-  assert.equal(items[1].kind === "tool" ? items[1].title : "", "Edit note");
-  assert.equal(items[1].kind === "tool" ? items[1].status : "", "completed");
+test("streamed Gateway fragments merge only within the same reply", () => {
+  const start = appendReply([], "first", "Hello");
+  const items = appendReply(start, "first", " there");
+  assert.equal(items[0].text, "Hello there");
+  assert.equal(start[0].text, "Hello");
+  assert.equal(appendReply(items, "next", "Second").length, 2);
 });

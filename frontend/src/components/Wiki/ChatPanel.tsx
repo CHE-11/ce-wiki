@@ -1,8 +1,8 @@
 import { Copy, FilePlus2, MessageSquarePlus, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AgentAttachment, AgentPermissionDecision, AgentQuestionAnswer, AgentSession } from "../../../../types/agents";
-import { antigravityBaseModel, antigravityEffort, clampThinking, defaultThinking, offeredThinking, rejectsImages } from "@/lib/agent-models";
-import { agentPathBlocked, vaultSessions } from "@/lib/agent-client";
+import type { AgentAttachment } from "../../../../types/agents";
+import { clampThinking, isThinkingLevel, rejectsImages } from "@/lib/agent-models";
+import { agentPathBlocked } from "@/lib/agent-client";
 import { mediaFromPath, mediaInfo } from "@/lib/agent-media";
 import { listDirectory } from "@/lib/git-client";
 import { composeWikiPrompt, VAULT_AGENT_SESSION, wikiRulePaths, parseSkillMarkdown, type WikiChatItem, type WikiRule, type WikiSkill } from "@/lib/wiki-agent";
@@ -16,14 +16,12 @@ import { aliasIndex, slashPath, wikiResolver } from "@/lib/wiki-links";
 import { fileName, filePath, isAbsolutePath, joinPath, relativeTo } from "@/lib/paths";
 import { vaultMentionSearch } from "@/lib/wiki-path-search";
 import { indexProject, readTextFile, statPath } from "@/lib/workbench-client";
-import { currentAgentPermissions, useSettings } from "@/lib/stores/settings";
-import { useAgentCatalog } from "@/lib/stores/agent-catalog";
-import { answerWikiPermission, answerWikiQuestion, wikiChatKey, openWikiChat, reportWikiError, sendWikiTurn, setWikiThinking, stopWikiTurn, useWikiAi, type WikiTarget } from "@/lib/stores/wiki-ai";
+import { gatewayChats, type GatewaySession } from "@/lib/gateway-client";
+import { GatewaySettings, useGateway } from "./GatewaySettings";
+import { answerWikiPermission, wikiChatKey, openWikiChat, reportWikiError, sendWikiTurn, setWikiThinking, stopWikiTurn, useWikiAi, type WikiTarget } from "@/lib/stores/wiki-ai";
 import { cn } from "@/lib/cn";
 import { MentionText } from "../Agent/MentionChip";
-import { useChatProviders } from "../Agent/useChatProviders";
 import { ChatControls, type WikiAccess } from "./ChatControls";
-import { useAgentComposerModels } from "../Agent/useAgentComposerModels";
 import { ChatAnswer, type VaultLinks } from "./ChatAnswer";
 import { ChatComposer } from "./ChatComposer";
 import { RunReceipt } from "./RunReceipt";
@@ -43,17 +41,15 @@ type Props = {
   notes: VaultNote[];
   /** Vault-relative paths of the open tabs. */
   openPaths: string[];
-  agent: string;
   model: string;
   session: string;
   contextLimit: number;
   ask: WikiAsk | null;
-  onAgent: (agent: string) => void;
   onModel: (model: string) => void;
   onSession: (session: string) => void;
   onClose: () => void;
   onBeforeSend: () => Promise<void>;
-  onEdited: (paths: string[]) => void;
+  onEdited: (paths: string[], run?: import("../../../../types/git").VaultRun) => void;
   onOpen: (path: string, heading?: string) => void;
   onSaveNote: (title: string, text: string) => void;
 };
@@ -180,32 +176,25 @@ function Chip({ id, label, title, onRemove }: { id: string; label: string; title
   );
 }
 
-export function ChatPanel({ root, width, embedded = false, visible, paneId, notePath, noteText, notes, openPaths, agent, model, session, contextLimit, ask, onAgent, onModel, onSession, onClose, onBeforeSend, onEdited, onOpen, onSaveNote }: Props) {
-  const { agents, labelOf } = useChatProviders();
-  const defaultAgent = useSettings(state => state.agents.defaultAgent);
-  const timeoutSecs = useSettings(state => state.agents.timeoutSecs);
-  const selected = agents.includes(agent) ? agent : agents.includes(defaultAgent) ? defaultAgent : agents[0] ?? "codex";
-  const { catalog, modelsLoading, resolve } = useAgentComposerModels(selected);
-  const chosenModel = resolve(model);
+export function ChatPanel({ root, width, embedded = false, visible, paneId, notePath, noteText, notes, openPaths, model, session, contextLimit, ask, onModel, onSession, onClose, onBeforeSend, onEdited, onOpen, onSaveNote }: Props) {
+  const legacy = session.startsWith("legacy-");
+  const gateway = useGateway(visible && !legacy);
+  const { catalog, loading: modelsLoading } = gateway;
+  const selected = catalog.find(row => row.id === model);
+  const chosenModel = selected?.id ?? "";
   const noImages = rejectsImages(chosenModel, catalog);
-  const target = useMemo<WikiTarget>(() => ({ root, agent: selected, session }), [root, selected, session]);
+  const target = useMemo<WikiTarget>(() => ({ root, session }), [root, session]);
   const chat = useWikiAi(state => state.chats[wikiChatKey(target)]);
-  const advertised = useAgentCatalog(state => state.advertised);
-  const offered = offeredThinking(advertised, selected, chosenModel);
-  const preferred = useSettings(state => defaultThinking(state.agents, selected, chosenModel));
-  const legacy = model !== chosenModel && antigravityBaseModel(model) === chosenModel ? antigravityEffort(model) : null;
-  const saved = clampThinking(legacy ?? preferred, offered);
+  const offered = selected?.efforts?.filter(isThinkingLevel) ?? [];
   const override = clampThinking(chat?.thinking?.model === chosenModel ? chat.thinking.level : null, offered);
   const runs = useWikiAi(state => state.runs);
   const items = chat?.items ?? EMPTY;
   const running = Boolean(chat?.turnId);
-  const permission = chat?.permissions[0] ?? null;
-  const question = chat?.questions[0] ?? null;
+  const permission = chat?.permission ?? null;
   const setError = useCallback((message: string) => reportWikiError(target, message), [target]);
-  const [sessions, setSessions] = useState<AgentSession[]>([]);
+  const [sessions, setSessions] = useState<GatewaySession[]>([]);
   const [skills, setSkills] = useState<WikiSkill[]>([]);
   const [rules, setRules] = useState<WikiRule[]>([]);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
   const [access, setAccess] = useState<WikiAccess>("edit-project-ask");
   const [tags, setTags] = useState<string[]>([]);
   /** Context the user removed. It comes back with another note or selection. */
@@ -233,10 +222,6 @@ export function ChatPanel({ root, width, embedded = false, visible, paneId, note
     };
   }, [notes, root]);
 
-  useEffect(() => {
-    if (!agent && selected) onAgent(selected);
-  }, [agent, selected, onAgent]);
-
   // A turn can add rules or skills, and it changes the order of the chats.
   useEffect(() => {
     if (!visible || !root || running) return;
@@ -252,24 +237,28 @@ export function ChatPanel({ root, width, embedded = false, visible, paneId, note
   useEffect(() => {
     if (!visible || !root) return;
     let current = true;
-    void openWikiChat(target)
-      .then(() => vaultSessions(root, selected))
+    void openWikiChat(target).catch(reason => { if (current) setError(String(reason)); });
+    if (running) return () => { current = false; };
+    void gatewayChats(root)
       .then(rows => { if (current) setSessions(rows); })
       .catch(reason => { if (current) setError(String(reason)); });
     return () => { current = false; };
-  }, [visible, root, selected, target, running, setError]);
+  }, [visible, root, target, running, setError]);
 
-  useEffect(() => { setAnswers({}); }, [question?.requestId]);
 
   useEffect(() => {
     if (follow.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [items, running, permission, question]);
+  }, [items, running, permission]);
 
   const included = useMemo(() => skills.filter(skill => skill.enabled).map(skill => skill.name), [skills]);
 
   /** `question` only reads, whatever the access setting says. */
   async function send(text: string, questionOnly = false) {
     if (!text || !root) return;
+    if (legacy || !chosenModel) {
+      setError(legacy ? "Start a new chat to use Gateway." : "Save a Gateway key and choose a model first.");
+      return;
+    }
     if (running) {
       setError("Wait for this reply, or stop it first.");
       return;
@@ -284,14 +273,18 @@ export function ChatPanel({ root, width, embedded = false, visible, paneId, note
     await sendWikiTurn(target, {
       text,
       edits: mode === "edit-project-ask",
+      changed: run => onEdited(run.files.flatMap(file => file.from ? [file.from, file.path] : [file.path]), run),
       prepare: async () => {
         await onBeforeSend();
-        const permissions = await currentAgentPermissions();
+        if (includeNote && relativeNote) {
+          const blocked = await agentPathBlocked(root, relativeNote, true);
+          if (blocked) throw new Error(blocked);
+        }
         const named = await resolveMentions(root, text, skills);
         if (noImages && named.attachments.some(item => item.kind === "image")) {
           throw new Error(`Images not accepted by ${chosenModel}. Remove image mentions or switch models.`);
         }
-        if (named.errors.length) setError(named.errors.join("\n"));
+        if (named.errors.length) throw new Error(named.errors.join("\n"));
         const files = [...new Set([
           ...(includeNote && notePath ? [notePath] : []),
           ...named.files,
@@ -300,15 +293,9 @@ export function ChatPanel({ root, width, embedded = false, visible, paneId, note
         return {
           prompt: composeWikiPrompt({ text, skills, root, context, files, invoked: named.invoked }),
           rulePaths: wikiRulePaths(root, null, files),
-          permissionMode: mode,
-          policyJson: permissions.policyJson,
-          alwaysAsk: permissions.alwaysAsk,
-          policyOverride: null,
-          model: chosenModel || null,
-          thinking: override ?? saved,
-          timeoutSecs,
+          model: chosenModel,
+          thinking: override,
           attachments: named.attachments,
-          workMode: "agent",
         };
       },
     });
@@ -325,23 +312,8 @@ export function ChatPanel({ root, width, embedded = false, visible, paneId, note
 
   function fresh() {
     // An empty chat is already new.
-    if (items.length) onSession(VAULT_AGENT_SESSION + "-" + Date.now().toString(36));
+    if (legacy || items.length) onSession(VAULT_AGENT_SESSION + "-" + Date.now().toString(36));
     document.getElementById("wiki-chat-input")?.focus();
-  }
-
-  function answerPermission(allow: boolean, decision: AgentPermissionDecision) {
-    if (permission) void answerWikiPermission(target, permission, allow, decision);
-  }
-
-  function answerQuestion(cancelled: boolean) {
-    if (!question) return;
-    const payload: AgentQuestionAnswer[] = question.questions.map(item => ({
-      id: item.id,
-      question: item.question,
-      selected: answers[item.id] ? [answers[item.id]] : [],
-      other: answers[item.id] && !item.options.some(option => option.label === answers[item.id]) ? answers[item.id] : null,
-    }));
-    void answerWikiQuestion(target, question, payload, cancelled);
   }
 
   function saveAnswer(index: number) {
@@ -352,9 +324,9 @@ export function ChatPanel({ root, width, embedded = false, visible, paneId, note
     onSaveNote(note.title, note.text);
   }
 
-  const listed = sessions.filter(row => !row.empty && row.name !== session);
+  const listed = sessions.filter(row => row.name !== session);
   const currentRow = sessions.find(row => row.name === session);
-  const titleOf = (row: AgentSession | undefined) => row?.title || row?.requestSummary || "New chat";
+  const titleOf = (row: GatewaySession | undefined) => row ? (row.name.startsWith("legacy-") ? "History · " : "") + row.title : "New chat";
 
   return (
     <aside
@@ -368,29 +340,30 @@ export function ChatPanel({ root, width, embedded = false, visible, paneId, note
       )}
     >
       <div id="wiki-chat-header" className="flex h-9 items-center gap-1 border-b border-zinc-800 px-2">
-        <select id="wiki-chat-list" aria-label="Chat" title={titleOf(currentRow)} className="h-6 min-w-0 flex-1 truncate rounded bg-transparent text-xs text-zinc-200 hover:bg-zinc-800" value={session} onChange={event => onSession(event.target.value)}>
+        <select disabled={running} id="wiki-chat-list" aria-label="Chat" title={titleOf(currentRow)} className="h-6 min-w-0 flex-1 truncate rounded bg-transparent text-xs text-zinc-200 hover:bg-zinc-800" value={session} onChange={event => onSession(event.target.value)}>
           <option id="wiki-chat-list-current" value={session}>{titleOf(currentRow)}</option>
           {listed.map(row => <option id={"wiki-chat-list-" + row.name} key={row.name} value={row.name}>{titleOf(row)}</option>)}
         </select>
-        <button id="wiki-chat-new" type="button" title="New chat" aria-label="New chat" className={iconButton} onClick={fresh}>
+        <button disabled={running} id="wiki-chat-new" type="button" title="New chat" aria-label="New chat" className={iconButton} onClick={fresh}>
           <MessageSquarePlus id="wiki-chat-new-icon" size={14} />
         </button>
         <button id="wiki-chat-close" type="button" title="Close chat" aria-label="Close chat" className={iconButton} onClick={onClose}>
           <X id="wiki-chat-close-icon" size={14} />
         </button>
       </div>
-      <p id="wiki-chat-includes" className="border-b border-zinc-800 px-2 py-1 truncate text-[11px] text-zinc-500" title={[...rules.map(rule => rule.name), ...included].join(", ")}>
+      {!legacy && <GatewaySettings gateway={gateway} running={running} />}
+      {!legacy && <p id="wiki-chat-includes" className="border-b border-zinc-800 px-2 py-1 truncate text-[11px] text-zinc-500" title={[...rules.map(rule => rule.name), ...included].join(", ")}>
         {rules.length} rule{rules.length === 1 ? "" : "s"} · {included.length} skill{included.length === 1 ? "" : "s"}
         {rules[0] ? <> · <button id="wiki-chat-open-rules" type="button" className="text-zinc-400 hover:text-zinc-200" onClick={() => onOpen(joinPath(root, rules[0].path))}>{rules[0].name}</button></> : null}
-      </p>
+      </p>}
       <div id="wiki-chat-log" ref={log} className="min-h-0 flex-1 overflow-y-auto px-2 py-2" onScroll={event => {
         const node = event.currentTarget;
         follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
       }}>
-        {items.length === 0 && (
+        {!legacy && items.length === 0 && (
           <div id="wiki-chat-empty" className="flex flex-col gap-2 px-1 text-xs text-zinc-500">
             <p id="wiki-chat-empty-ask">Ask a question about your notes, or ask for a draft. Answers link to the notes they use.</p>
-            <p id="wiki-chat-empty-privacy">Search runs on this device. Passages the agent reads are sent to {labelOf(selected)}.</p>
+            <p id="wiki-chat-empty-privacy">Search runs locally. Messages, included context and tool results go to Vercel AI Gateway and the selected model provider.</p>
           </div>
         )}
         {items.map((item, index) => (
@@ -405,64 +378,46 @@ export function ChatPanel({ root, width, embedded = false, visible, paneId, note
             )}
             {item.kind === "receipt" && runs[item.runId] && <RunReceipt id={"wiki-chat-receipt-" + item.runId} root={root} run={runs[item.runId]} onOpen={onOpen} onChanged={onEdited} />}
             {item.kind === "thought" && <p id={"wiki-chat-thought-" + item.id} className="whitespace-pre-wrap text-zinc-500">{item.text}</p>}
-            {item.kind === "tool" && <p id={"wiki-chat-tool-" + item.id} className="truncate text-zinc-400">{item.title} · {item.status}</p>}
+            {item.kind === "tool" && <p id={"wiki-chat-tool-" + item.id} className="break-words text-zinc-400">{item.title} · {item.detail || item.status}</p>}
             {item.kind === "error" && <p id={"wiki-chat-error-" + item.id} className="whitespace-pre-wrap text-amber-200">{item.text}</p>}
           </div>
         ))}
-        {running && !permission && !question && <p id="wiki-chat-running" role="status" className="text-[11px] text-zinc-500">{chat?.cancelling ? "Stopping…" : "Working…"}</p>}
+        {running && !permission && <p id="wiki-chat-running" role="status" className="text-[11px] text-zinc-500">{chat?.cancelling ? "Stopping…" : "Working…"}</p>}
       </div>
       {permission && (
-        <div id="wiki-chat-permission" className="border-t border-zinc-800 px-2 py-2 text-xs text-zinc-200">
-          <p id="wiki-chat-permission-text">{permission.toolCall?.title || permission.prompt || "Allow this action?"}</p>
-          <div id="wiki-chat-permission-actions" className="mt-1.5 flex flex-wrap gap-1">
-            <button id="wiki-chat-allow" type="button" className="rounded bg-zinc-100 px-2 py-0.5 text-zinc-900" onClick={() => answerPermission(true, "once")}>Allow once</button>
-            <button id="wiki-chat-allow-turn" type="button" className="rounded px-2 py-0.5 text-zinc-300 hover:bg-zinc-800" onClick={() => answerPermission(true, "allowTurn")}>Allow this turn</button>
-            <button id="wiki-chat-deny" type="button" className="rounded px-2 py-0.5 text-zinc-300 hover:bg-zinc-800" onClick={() => answerPermission(false, "deny")}>Deny</button>
+        <div id="wiki-chat-permission" className="shrink-0 break-words border-t border-zinc-800 px-2 py-2 text-xs text-zinc-200">
+          <p id="wiki-chat-permission-text">{permission.title}?</p>
+          <div className="max-h-36 overflow-auto whitespace-pre-wrap break-words text-[11px] text-zinc-400">
+            {permission.before !== null && <details><summary>Current note</summary>{permission.before}</details>}
+            {permission.after !== null && <details open><summary>Proposed note</summary>{permission.after}</details>}
           </div>
-        </div>
-      )}
-      {question && (
-        <div id="wiki-chat-question" className="border-t border-zinc-800 px-2 py-2 text-xs text-zinc-200">
-          {question.questions.map(item => (
-            <div id={"wiki-chat-question-" + item.id} key={item.id} className="mb-2">
-              <p id={"wiki-chat-question-text-" + item.id}>{item.question}</p>
-              <div id={"wiki-chat-question-options-" + item.id} className="mt-1 flex flex-wrap gap-1">
-                {item.options.map(option => (
-                  <button id={"wiki-chat-question-option-" + item.id + "-" + option.label} key={option.label} type="button" className={cn("rounded px-2 py-0.5", answers[item.id] === option.label ? "bg-zinc-100 text-zinc-900" : "text-zinc-300 hover:bg-zinc-800")} onClick={() => setAnswers(current => ({ ...current, [item.id]: option.label }))}>{option.label}</button>
-                ))}
-              </div>
-              <input id={"wiki-chat-question-other-" + item.id} className="mt-1 h-7 w-full rounded border border-zinc-800 bg-zinc-950 px-2 text-xs text-zinc-200" value={answers[item.id] ?? ""} onChange={event => setAnswers(current => ({ ...current, [item.id]: event.target.value }))} />
-            </div>
-          ))}
-          <div id="wiki-chat-question-actions" className="flex gap-1">
-            <button id="wiki-chat-question-send" type="button" className="rounded bg-zinc-100 px-2 py-0.5 text-zinc-900" onClick={() => answerQuestion(false)}>Answer</button>
-            <button id="wiki-chat-question-cancel" type="button" className="rounded px-2 py-0.5 text-zinc-300 hover:bg-zinc-800" onClick={() => answerQuestion(true)}>Cancel</button>
+          <div id="wiki-chat-permission-actions" className="mt-1.5 flex flex-wrap gap-1">
+            <button id="wiki-chat-allow" type="button" className="rounded bg-zinc-100 px-2 py-0.5 text-zinc-900" onClick={() => void answerWikiPermission(target, "once")}>Allow once</button>
+            {!permission.individual && <button id="wiki-chat-allow-turn" type="button" className="rounded px-2 py-0.5 text-zinc-300 hover:bg-zinc-800" onClick={() => void answerWikiPermission(target, "allowTurn")}>Allow this turn</button>}
+            <button id="wiki-chat-deny" type="button" className="rounded px-2 py-0.5 text-zinc-300 hover:bg-zinc-800" onClick={() => void answerWikiPermission(target, "deny")}>Deny</button>
           </div>
         </div>
       )}
       {chat?.error && <p id="wiki-chat-status" role="alert" className="border-t border-zinc-800 px-2 py-1 text-[11px] text-red-300">{chat.error}</p>}
+      {legacy ? <div id="wiki-chat-history" className="border-t border-zinc-800 p-3 text-xs text-zinc-400">Read-only history · <button type="button" className="text-sky-400 hover:underline" onClick={fresh}>New Gateway chat</button></div> : <>
       <div id="wiki-chat-context" aria-label="Included with your message" className="flex shrink-0 flex-wrap items-center gap-1 border-t border-zinc-800 px-2 py-1.5 empty:hidden">
         {includeNote && notePath && <Chip id="wiki-chat-context-note" label={fileName(notePath)} title={relativeNote ?? notePath} onRemove={() => setNoteOff(notePath)} />}
         {includeNote && includeSelection && selection && <Chip id="wiki-chat-context-selection" label={(selection.text.match(/\S+/g)?.length ?? 0) + " selected words"} title={selection.text.slice(0, 300)} onRemove={() => setSelectionOff(selection.text)} />}
         {tags.map(tag => <Chip id={"wiki-chat-context-tag-" + tag} key={tag} label={"#" + tag} title={(tagged.get(tag)?.length ?? 0) + " notes"} onRemove={() => setTags(current => current.filter(item => item !== tag))} />)}
         {noteOff !== null && noteOff === notePath && <button id="wiki-chat-context-add-file" type="button" className="h-5 rounded px-1.5 text-[11px] text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200" onClick={() => setNoteOff(null)}>Add current file</button>}
       </div>
-      <ChatComposer key={root} noImages={noImages ? chosenModel : undefined} root={root} visible={visible} running={running} skills={skills} openPaths={openPaths}
+      <ChatComposer key={root} disabled={!chosenModel || modelsLoading || !chat?.loaded} noImages={noImages ? chosenModel : undefined} root={root} visible={visible} running={running} skills={skills} openPaths={openPaths}
         onSend={text => void send(text)} onStop={() => void stopWikiTurn(target)} onError={setError}>
-        <ChatControls key={wikiChatKey(target)} agents={agents} labelOf={labelOf} agent={selected}
+        <ChatControls key={wikiChatKey(target)}
           model={chosenModel} catalog={catalog} modelsLoading={modelsLoading} running={running}
-          offered={offered} saved={saved} override={override} access={access} onAccess={setAccess}
-          onAgent={next => {
-            onAgent(next);
-            onModel("");
-            onSession(VAULT_AGENT_SESSION);
-          }}
+          offered={offered} saved={null} override={override} access={access} onAccess={setAccess}
           onModel={next => {
             if (next !== chosenModel) setWikiThinking(target, chosenModel, null);
             onModel(next);
           }}
           onThinking={level => setWikiThinking(target, chosenModel, level)} />
       </ChatComposer>
+      </>}
     </aside>
   );
 }

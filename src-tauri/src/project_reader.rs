@@ -2,7 +2,7 @@
 //!
 //! The launcher sets the folder. No tool argument can leave it. The daemon still decides about every
 //! call, so these limits are the second check for a file and the only one for a list or a search.
-use crate::agents::protection::sensitive;
+use crate::protection::sensitive;
 use crate::reader_files as project;
 use crate::{agent_ignore, files, mcp_stdio};
 use serde_json::{Value, json};

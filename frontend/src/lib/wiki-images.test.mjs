@@ -21,28 +21,124 @@ const { markdownSections } = await import("./markdown-sections.ts");
 const images = await import("./wiki-images.ts");
 const { attachmentInsertion, imageToken, vaultImagePath } = images;
 const paths = await import("./paths.ts");
+const conflict = await import("./explorer-conflict.ts");
 const mediaTypes = await import("./media-types.ts");
 const wiki = await import("./wiki-links.ts");
 const classes = await import("./cn.ts");
 const { parseVaultSettings, serializeVaultFile } = await import("./wiki-vault.ts");
 hooks.deregister();
 
-function loadModule(file, mocks) {
+function loadModule(file, mocks, document = { body: {} }, window) {
   const url = new URL(file, import.meta.url);
   const require = createRequire(url);
   const { outputText } = ts.transpileModule(readFileSync(url, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   });
   const exports = {};
-  new Function("exports", "require", "document", outputText)(exports, name => mocks[name] ?? (name.startsWith(".") ? {} : require(name)), { body: {} });
+  new Function("exports", "require", "document", "window", outputText)(exports, name => mocks[name] ?? (name.startsWith(".") ? {} : require(name)), document, window);
   return exports;
 }
+
+test("native file drops use scaled coordinates and only the pane under the pointer", async () => {
+  const handlers = new Set();
+  const webview = { onDragDropEvent: async handler => {
+    handlers.add(handler);
+    return () => handlers.delete(handler);
+  } };
+  const panes = [new EventTarget(), new EventTarget()];
+  const { bindNoteDrop } = loadModule("./wiki-drop.ts", {
+    "@tauri-apps/api/core": { isTauri: () => true },
+    "@tauri-apps/api/webview": { getCurrentWebview: () => webview },
+  }, { elementFromPoint: x => panes[x < 100 ? 0 : 1] }, { devicePixelRatio: 2 });
+  const edits = [];
+  const dispose = panes.map((pane, index) => {
+    pane.contains = target => target === pane;
+    pane.toggleAttribute = (_, over) => { pane.over = over; };
+    pane.removeAttribute = () => { pane.over = false; };
+    return bindNoteDrop(pane, (paths, x, y) => edits.push({ index, paths, x, y }));
+  });
+  const send = type => handlers.forEach(handler => handler({ payload: {
+    type, position: { x: 150, y: 84 }, paths: ["C:/photo.png"],
+  } }));
+  send("over");
+  assert.deepEqual(panes.map(pane => pane.over), [true, false]);
+  send("leave");
+  assert.deepEqual(panes.map(pane => pane.over), [false, false]);
+  assert.deepEqual(edits, []);
+  send("drop");
+  dispose.forEach(stop => stop());
+  send("drop");
+  assert.deepEqual(edits, [{ index: 0, paths: ["C:/photo.png"], x: 75, y: 42 }]);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(handlers.size, 0);
+});
+
+test("preview drops go beside a rendered block, including the tail after a Live Preview edit", () => {
+  const { previewDropOffset } = loadModule("./wiki-drop.ts", {});
+  const text = "intro\r\n\r\n**second**\r\n\r\nlast";
+  const block = {
+    dataset: { mdStart: "2", mdEnd: "2" },
+    closest: () => ({ dataset: { offset: "1" } }),
+    getBoundingClientRect: () => ({ top: 80, height: 20 }),
+  };
+  const target = { closest: () => block };
+  assert.equal(previewDropOffset({}, text, target, 81), text.indexOf("**second"));
+  assert.equal(previewDropOffset({}, text, target, 99), text.indexOf("\r\n\r\nlast"));
+});
+
+test("reserved punctuation in a dropped filename round-trips as a vault Markdown URL", () => {
+  const names = ["Pics/a #1 [new].png", "Docs/part (1)#2.pdf"];
+  const { text } = attachmentInsertion("", null, names, "drop");
+  const html = renderToStaticMarkup(createElement(Markdown, {
+    remarkPlugins: [remarkGfm, remarkWikiLinks], rehypePlugins: [rehypeRaw, rehypeSanitize],
+  }, text));
+  const src = html.match(/<img src="([^"]+)"/)?.[1];
+  const href = html.match(/<a href="([^"]+)"/)?.[1];
+  assert.equal(vaultImagePath("notes/sub/log.md", src, false, names), names[0]);
+  assert.equal(wiki.resolveNoteLink("notes/sub/log.md", href, names).path, names[1]);
+});
+
+test("drops embed media, link notes and files, and keep the note's properties and line endings", () => {
+  const header = "---\r\ntitle: Log\r\n---\r\n";
+  const edit = attachmentInsertion(header + "Hello", { start: 0, end: 0 },
+    ["Photos/a.png", "film.MP4", "docs/guide.pdf", "notes/One.md"], "drop");
+  assert.equal(edit.start, header.length);
+  assert.equal(edit.end, edit.start);
+  assert.equal(edit.text, "\r\n![[Photos/a.png]]\r\n\r\n![[film.MP4]]\r\n\r\n[[docs/guide.pdf]]\r\n\r\n[[notes/One.md]]\r\n\r\n");
+  assert.equal(attachmentInsertion("", null, ["One.md"]).text, "![[One.md]]\n");
+});
+
+test("drops reuse vault files and copy outside files without overwriting or stopping after one failure", async () => {
+  const copies = [];
+  const { prepareAttachments } = loadModule("./wiki-vault-io.ts", {
+    "./paths": paths, "./wiki-links": wiki, "./explorer-conflict": conflict,
+    "./workbench-client": {
+      foldersPresent: async sources => sources.map(path => path.endsWith("/folder")),
+      statPath: async (_, path) => ({ exists: ["media", "media/guide.pdf", "pics/a.png"].includes(path), folder: path === "media" }),
+      importPaths: async (root, folder, [source], name, replace = false) => {
+        if (source.endsWith("bad.txt")) throw new Error("Cannot read bad.txt");
+        copies.push({ root, folder, source, name, replace });
+        return [folder + "/" + name];
+      },
+    },
+  });
+  const result = await prepareAttachments("C:\\vault", "media",
+    ["C:\\vault\\pics\\a.png", "C:/vault-old/guide.pdf", "C:/tmp/folder", "C:/tmp/bad.txt", "C:/tmp/B.md"], () => true);
+  assert.deepEqual(result.paths, ["pics/a.png", "media/guide - Copy.pdf", "media/B.md"]);
+  assert.deepEqual(copies, [
+    { root: "C:\\vault", folder: "media", source: "C:/vault-old/guide.pdf", name: "guide - Copy.pdf", replace: false },
+    { root: "C:\\vault", folder: "media", source: "C:/tmp/B.md", name: "B.md", replace: false },
+  ]);
+  assert.match(result.errors.join("\n"), /folder/);
+  assert.match(result.errors.join("\n"), /bad.txt/);
+});
 
 test("two clipboard images with the same name save to different files in the configured folder", async () => {
   const folders = [];
   const files = [];
   const { saveAttachmentFile } = loadModule("./wiki-vault-io.ts", {
-    "./paths": paths, "./wiki-links": wiki,
+    "./paths": paths, "./wiki-links": wiki, "./explorer-conflict": conflict,
     "./agent-client": { saveAgentMedia: async (name, mime, bytes) => {
       assert.equal(mime, "image/png");
       assert.equal(bytes, "AQI=");

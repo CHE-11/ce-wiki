@@ -33,37 +33,34 @@ async function component(name, mocks = {}, exportName = name) {
   return exportName === null ? exports : exports.TestedComponent;
 }
 
-test("Wiki chat uses compact provider, thinking and access menus and locks them while running", async () => {
+test("Wiki chat uses compact Gateway model, thinking and access menus and locks them while running", async () => {
   const Controls = await component("ChatControls", {
     "@/lib/agent-models": await import("./agent-models.ts"),
-    "../Agent/AgentBrandIcon": { hasAgentBrand: () => true, AgentBrandIcon: ({ id }) => createElement("svg", { id }) },
     "../ThinkingLevelIcon": { ThinkingLevelIcon: () => null, thinkingLevelColor: () => "" },
     "../Settings/ModelCombobox": { ModelCombobox: () => null },
   });
   const props = {
-    agents: ["codex"], labelOf: () => "Codex", agent: "codex", access: "read-project-strict",
+    catalog: [], access: "read-project-strict",
     offered: ["low", "high"], saved: "low", override: null, running: false,
   };
   const render = changes => renderToStaticMarkup(createElement(Controls, { ...props, ...changes }));
   const html = render({});
   assert.doesNotMatch(html, /<select/);
-  assert.equal(html.match(/aria-haspopup="menu"/g)?.length, 3);
-  assert.match(html, /aria-label="Provider, Codex"/);
+  assert.equal(html.match(/aria-haspopup="menu"/g)?.length, 2);
+  assert.doesNotMatch(html, /wiki-chat-provider/);
   assert.match(html, /aria-label="Thinking level, Low"/);
   assert.match(html, /aria-label="Mode, Read"/);
   assert.match(render({ override: "high" }), /aria-label="Thinking level, High"/);
-  assert.equal(render({ running: true }).match(/disabled=""/g)?.length, 3);
+  assert.equal(render({ running: true }).match(/disabled=""/g)?.length, 2);
 });
 
 test("Wiki turns send the displayed thinking level and respect the selected model's limits", async () => {
   let send, controls, request;
-  const chat = { items: [], permissions: [], questions: [] };
-  const settings = { agents: { defaultAgent: "codex", thinking: { codex: "low" }, modelThinking: { codex: { demo: "high" } } } };
-  const advertised = [{ agent: "codex", session: "ce-wiki-models", models: [{ id: "demo", efforts: ["low", "high"] }] }];
+  const chat = { items: [], loaded: true };
+  const catalog = [{ id: "demo", efforts: ["low", "high"] }];
   const Panel = await component("ChatPanel", {
     "@/lib/agent-models": await import("./agent-models.ts"),
-    "@/lib/stores/settings": { useSettings: select => select(settings), currentAgentPermissions: async () => ({}) },
-    "@/lib/stores/agent-catalog": { useAgentCatalog: select => select({ advertised }) },
+    "./GatewaySettings": { useGateway: () => ({ catalog }), GatewaySettings: () => null },
     "@/lib/stores/wiki-ai": {
       wikiChatKey: () => "chat", useWikiAi: select => select({ chats: { chat } }),
       sendWikiTurn: (_, turn) => request = turn.prepare(),
@@ -74,28 +71,37 @@ test("Wiki turns send the displayed thinking level and respect the selected mode
     "@/lib/wiki-context": { mentionedTags: () => [] },
     "@/lib/wiki-mentions": { mentionedWikiSkills: () => [], mentionedWikiPaths: () => [] },
     "@/lib/wiki-agent": { composeWikiPrompt: () => "test", wikiRulePaths: () => [] },
-    "../Agent/useChatProviders": { useChatProviders: () => ({ agents: ["codex"], labelOf: () => "Codex" }) },
-    "../Agent/useAgentComposerModels": { useAgentComposerModels: () => ({ catalog: [], resolve: model => model }) },
     "./useNoteSelection": { useNoteSelection: () => null },
     "./ChatComposer": { ChatComposer: props => { send = props.onSend; controls = props.children.props; return null; } },
   });
-  async function turn() {
-    renderToStaticMarkup(createElement(Panel, {
-      root: "/vault", notes: [], notePath: null, agent: "codex", model: "demo", session: "chat",
+  function renderChat(session = "chat") {
+    return renderToStaticMarkup(createElement(Panel, {
+      root: "/vault", notes: [], notePath: null, model: "demo", session,
       onBeforeSend: async () => {}, onModel: () => {},
     }));
+  }
+  async function turn() {
+    renderChat();
     send("hello");
     return request;
   }
-  assert.equal((await turn()).thinking, "high");
+  assert.equal((await turn()).thinking, null);
   controls.onThinking("low");
   assert.equal((await turn()).thinking, "low");
   controls.onModel("other");
-  assert.equal((await turn()).thinking, "high");
-  chat.thinking = { model: "demo", level: "max" };
-  assert.equal((await turn()).thinking, "high");
-  advertised[0].models[0].efforts = [];
   assert.equal((await turn()).thinking, null);
+  chat.thinking = { model: "demo", level: "max" };
+  assert.equal((await turn()).thinking, null);
+  catalog[0].efforts = [];
+  controls.onThinking("high");
+  assert.equal((await turn()).thinking, null);
+  chat.permission = { title: "Move A.md to trash", individual: true, before: "First", after: null };
+  assert.match(renderChat(), /Allow once/);
+  assert.doesNotMatch(renderChat(), /Allow this turn/);
+  chat.permission.individual = false;
+  assert.match(renderChat(), /Allow this turn/);
+  chat.permission = undefined;
+  assert.match(renderChat("legacy-0-chat-old"), /Read-only history/);
 });
 
 test("Wiki search marks repeated matches and keeps the first visible in long snippets", async () => {
@@ -663,7 +669,7 @@ test("Wiki document and graph tabs use their own font, height and width limit", 
   assert.equal(compact.match(/data-wiki-tab-close/g)?.length, 2);
 });
 
-test("Rename targets the clicked tab or pane filename and skips graph and external tabs", async () => {
+test("Breadcrumb folders open their vault paths and rename targets only filenames and eligible tabs", async () => {
   let menu = null;
   const mocks = {
     react: {
@@ -701,15 +707,27 @@ test("Rename targets the clicked tab or pane filename and skips graph and extern
   assert.equal(name["aria-label"], "Rename A.md");
   name.onClick();
   assert.deepEqual(renamed, [paths[1], paths[2], paths[0]]);
+  const opened = [];
+  const breadcrumb = path => Editor({
+    ...props, doc: { ...doc, path }, view: "preview", onOpenFolder: folder => opened.push(folder),
+  });
+  const nested = breadcrumb("/notes/Business/Finance/Mergers.md");
+  const first = "wiki-breadcrumb-folder-test-0";
+  find(nested, first).onClick();
+  find(nested, "wiki-breadcrumb-folder-test-1").onClick();
+  assert.deepEqual(opened, ["Business", "Business/Finance"]);
+  assert.equal(find(editor, first), undefined);
+  assert.equal(find(breadcrumb("/other/folder/D.md"), first), undefined);
 });
 
 test("Wiki close shortcut targets the explicit tab selection before the active tab", async () => {
   let selected = [];
+  const anchor = { current: "A.md" };
   const Tabs = await component("NoteEditor", {
     react: {
       ...require("react"),
       useImperativeHandle: (ref, create) => { ref.current = create(); },
-      useRef: current => ({ current }),
+      useRef: () => anchor,
       useEffect() {},
       useState: initial => Array.isArray(initial)
         ? [selected, update => { selected = typeof update === "function" ? update(selected) : update; }]
@@ -718,10 +736,12 @@ test("Wiki close shortcut targets the explicit tab selection before the active t
     "@/lib/wiki-tab-drag": { useWikiStripDrop: () => null },
   }, "WorkspaceTabs");
   const closeSelection = { current: null };
-  const paths = ["A.md", "B.md", "C.md"];
+  let paths = ["A.md", "B.md", "C.md"];
+  let active = paths[0];
   const closed = [];
   const render = () => Tabs({
-    settings: {}, paths, active: paths[0], paneId: "test", docs: [], closeSelection,
+    settings: {}, paths, active, paneId: "test", docs: [], closeSelection,
+    onSelect: path => { active = path; },
     onClose: path => closed.push([path]), onCloseMany: targets => closed.push([...targets]),
   });
   const choose = (index, modifiers) => render().props.children[0][index].props.onChoose(paths[index], modifiers);
@@ -734,6 +754,21 @@ test("Wiki close shortcut targets the explicit tab selection before the active t
   choose(2, { shiftKey: true });
   close();
   assert.deepEqual(closed, [["A.md"], ["A.md", "C.md"], ["C.md"], paths]);
+
+  const { GRAPH_TAB, closeTabsInLayout } = libraries["@/lib/wiki-layout"];
+  paths = ["A.md", "B.md", GRAPH_TAB, "C.md", "D.md", "E.md"];
+  choose(3, {});
+  choose(1, { shiftKey: true });
+  close();
+  assert.deepEqual(closed.at(-1), ["B.md", GRAPH_TAB, "C.md"]);
+  const remaining = closeTabsInLayout({ kind: "pane", id: "test", active, tabs: paths }, "test", closed.at(-1));
+  paths = remaining.tabs;
+  active = remaining.active;
+  assert.deepEqual(paths, ["A.md", "D.md", "E.md"]);
+  choose(2, { shiftKey: true });
+  choose(1, { shiftKey: true });
+  close();
+  assert.deepEqual(closed.at(-1), ["A.md", "D.md"]);
 });
 
 test("the right rail renders each note panel with its own accessible toggle", async () => {

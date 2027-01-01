@@ -1,6 +1,7 @@
-//! The Vault: a local search index, undoable AI edits, and read-only tools for its chats.
-//!
-//! Everything here stays on this computer. The index is a cache that can be deleted at any time.
+//! Vault search, undoable local edits and Gateway chat.
+pub(crate) mod chat;
+mod harness;
+mod legacy;
 mod index;
 mod mcp;
 mod note;
@@ -11,7 +12,6 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 pub(crate) use index::{Hit, Match};
-pub(crate) use mcp::agent_server;
 pub use mcp::{MCP_FLAG, serve};
 pub(crate) use runs::{FileText, Run, Undone};
 

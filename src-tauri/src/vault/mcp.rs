@@ -3,9 +3,8 @@
 //! The launcher sets the folder. No argument can leave it, and files hidden from agents are never returned.
 use super::index::{self, Match};
 use super::note;
-use super::{MAX_NOTE_BYTES, hidden, is_note, open_root, relative, trash_folder, under};
-use crate::agents::protection::sensitive;
-use crate::app_settings::{McpPair, McpServer};
+use super::{MAX_NOTE_BYTES, hidden, is_note, relative, trash_folder, under};
+use crate::protection::sensitive;
 use crate::{agent_ignore, files, fs_edit, mcp_stdio};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -21,24 +20,6 @@ const INDEX: &str = "CE_WIKI_VAULT_INDEX";
 const FRESH: Duration = Duration::from_secs(2);
 const MAX_LINES: usize = 800;
 const MAX_CHARS: usize = 60_000;
-
-pub(crate) fn agent_server(app: &tauri::AppHandle, project: &str) -> Result<McpServer, String> {
-    let root = open_root(project)?;
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let shown = |path: &Path| files::display_path(path).display().to_string();
-    let pair = |name: &str, value: String| McpPair { name: name.into(), value };
-    Ok(McpServer {
-        id: NAME.into(),
-        name: NAME.into(),
-        enabled: true,
-        transport: "stdio".into(),
-        command: shown(&exe),
-        args: vec![MCP_FLAG.into()],
-        env: vec![pair(ROOT, shown(&root)), pair(INDEX, shown(&super::index_path(app, &root)?))],
-        url: String::new(),
-        headers: Vec::new(),
-    })
-}
 
 pub fn serve() {
     #[cfg(windows)]
@@ -59,7 +40,7 @@ pub fn serve() {
     );
 }
 
-fn tools() -> Value {
+pub(super) fn tools() -> Value {
     let limit = |most: u64| json!({"type": "integer", "minimum": 1, "maximum": most});
     json!([
         {"name": "search_notes", "description": "Find notes by relevance. Write the question or its key words. Also understands tag:name, path:folder, file:name, \"exact phrase\" and -excluded. Returns the best section of each note with a `cite` link.",
@@ -110,10 +91,10 @@ impl Vault {
     }
 
     /// Whether an agent may see this path. The index covers every note, because the user's own search does too.
-    fn visible(&self) -> impl Fn(&str) -> bool + '_ {
+    pub(super) fn visible(&self) -> impl Fn(&str) -> bool + '_ {
         let blocked = agent_ignore::matcher(&self.root);
         let trash = trash_folder(&self.root);
-        move |path| !hidden(path) && !under(path, &trash) && !sensitive(Path::new(path)) && !blocked(path, false)
+        move |path| !hidden(path) && !under(&path.to_lowercase(), &trash.to_lowercase()) && !sensitive(Path::new(path)) && !blocked(path, false)
     }
 
     fn search(&self, query: &str, limit: usize) -> Result<Value, String> {
@@ -158,7 +139,7 @@ impl Vault {
         let real = fs_edit::resolve(&self.root, &path)?;
         let real = relative(&self.root, &real).ok_or("This path is outside the vault.")?;
         let visible = self.visible();
-        if !visible(&path) || !visible(&real) {
+        if !visible(&path) || !visible(&real) || !is_note(&real) {
             return Err("This note is hidden from agents.".into());
         }
         Ok(path)
@@ -187,7 +168,7 @@ impl Vault {
             }
             None => {
                 let first = start.unwrap_or(1).max(1) as usize;
-                (first, first.saturating_add(count.unwrap_or(400).min(MAX_LINES as u64) as usize - 1).min(lines.len()))
+                (first, first.saturating_add(count.unwrap_or(400).clamp(1, MAX_LINES as u64) as usize - 1).min(lines.len()))
             }
         };
         let mut text = String::new();

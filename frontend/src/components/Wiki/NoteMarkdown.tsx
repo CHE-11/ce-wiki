@@ -2,11 +2,12 @@ import { VaultFiles } from "./VaultFiles";
 import { NoteLink } from "./NoteLink";
 import { ImageDocument, NoteImage, type EditImage } from "./NoteImage";
 import { useVaultComponents, VaultComponent } from "./VaultComponent";
-import { createContext, useContext, useRef } from "react";
+import { createContext, useContext, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { Components } from "react-markdown";
+import type { Components, Options } from "react-markdown";
 import { PullRequestMarkdown } from "../Panels/PullRequestsPanel/PullRequestMarkdown";
 import { MarkdownFolds, MarkdownSection } from "../Editor/MarkdownSection";
+import { rehypeLiveBlocks } from "@/lib/markdown-live";
 import { noteToc, rehypeNoteToc, revealTocHeading } from "@/lib/wiki-toc";
 import { fieldValue, runDataviewQuery } from "@/lib/wiki-dataview";
 import type { VaultNote } from "@/lib/wiki-index";
@@ -24,6 +25,7 @@ type Props = {
   showUnresolvedLinks: boolean;
   documentStart?: boolean;
   draft?: string;
+  live?: { line?: number; editor?: ReactNode };
   finishEdit?: () => void;
   hoverPreview?: boolean;
   onOpenUrl: (href: string) => void;
@@ -61,7 +63,7 @@ const MarkdownDocument = createContext<ReturnType<typeof useMarkdownDocument> | 
 const components: Components = {
   img: NoteImage,
   a: function NoteLinkRenderer({ node, href, children, ...props }) {
-    const { id, relative, catalog, aliases, notes, showUnresolvedLinks, hoverPreview, onHoverNote, onOpenUrl, finishEdit, root, folds } = useContext(MarkdownDocument)!;
+    const { id, relative, catalog, aliases, notes, showUnresolvedLinks, hoverPreview, onHoverNote, onOpenUrl, finishEdit, root, folds, live } = useContext(MarkdownDocument)!;
     const target = node?.properties["data-toc-target"];
     if (typeof target === "string") {
       return (
@@ -78,6 +80,10 @@ const components: Components = {
       );
     }
     const missing = Boolean(href?.startsWith("wiki-link:") && !resolveWikiLink(relative, new URLSearchParams(href.slice("wiki-link:".length)).get("target") ?? "", catalog, aliases));
+    if (node?.properties["data-md-editor"]) {
+      if (missing && !showUnresolvedLinks) return live?.editor;
+      return <NoteLink href={href} missing={missing} editing>{live?.editor}</NoteLink>;
+    }
     if (missing && !showUnresolvedLinks) return <span id={id + "-plain-link"}>{children}</span>;
     return (
       <NoteLink
@@ -108,7 +114,8 @@ const components: Components = {
     );
   },
   span: function WikiSpan({ node, children, ...props }) {
-    const { id, preview, hoverPreview, onHoverTag } = useContext(MarkdownDocument)!;
+    const { id, preview, hoverPreview, onHoverTag, live } = useContext(MarkdownDocument)!;
+    if (node?.properties["data-md-editor"]) return live?.editor;
     const index = node?.properties?.dataVaultComponent;
     const component = typeof index === "string" ? preview.tags[Number(index)] : undefined;
     if (component) return <VaultComponent id={id + "-component-" + index} tag={component} />;
@@ -203,6 +210,9 @@ const components: Components = {
 export function NoteMarkdown(props: Props) {
   const document = useMarkdownDocument(props);
   const { id, showFrontmatter, draft, finishEdit, onOpenUrl, onOpenPath, onEditImage, root, relative, frontmatter, toc, rawSource, lineOffset, preview } = document;
+  const rehypePlugins: NonNullable<Options["rehypePlugins"]> = [];
+  if (toc && !finishEdit) rehypePlugins.push([rehypeNoteToc, { id, toc }]);
+  if (props.live) rehypePlugins.push([rehypeLiveBlocks, { line: props.live.line && props.live.line - lineOffset }]);
   const markdownClass = cn(
     "text-[1em] leading-[inherit] [&_p[data-md-start]+p]:mt-[1lh]",
     "[&_h1]:text-[1.43em] [&_h2]:text-[1.29em] [&_h3]:text-[1.14em]",
@@ -235,7 +245,7 @@ export function NoteMarkdown(props: Props) {
           <PullRequestMarkdown
             id={id + "-markdown"}
             className={markdownClass}
-            rehypePlugins={toc && !finishEdit ? [[rehypeNoteToc, { id, toc }]] : undefined}
+            rehypePlugins={rehypePlugins}
             source={preview.markdown}
             followLinks
             wikiLinks

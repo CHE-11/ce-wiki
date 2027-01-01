@@ -21,8 +21,10 @@ import { useSettings } from "@/lib/stores/settings";
 import { readZoom, useZoomLevel } from "@/lib/zoom";
 import { GRAPH_TAB } from "@/lib/wiki-layout";
 import { syncWikiScroll } from "@/lib/wiki-scroll";
+import { bindNoteDrop, previewDropOffset, type NoteDropHandler } from "@/lib/wiki-drop";
 import { wikiShortcutLabel } from "@/lib/wiki-shortcuts";
 import { startWikiTabGesture, useWikiStripDrop, useWikiTabDragging } from "@/lib/wiki-tab-drag";
+import { bindWikiTabScroll } from "@/lib/wiki-nav";
 import type { EditorSettings, StandaloneDocument } from "../../../../types/git";
 import type { NoteView, VaultSettings } from "@/lib/wiki-vault";
 import type { VaultNote } from "@/lib/wiki-index";
@@ -251,13 +253,20 @@ function Media({ paneId, path, mtime }: { paneId: string; path: string; mtime: n
   );
 }
 
-function EditorBody({ paneId, maxWidth, flipped, children: [source, preview] }: {
+function EditorBody({ paneId, maxWidth, flipped, onFileDrop, children: [source, preview] }: {
   paneId: string;
   maxWidth: number | null;
   flipped: boolean;
+  onFileDrop?: NoteDropHandler;
   children: [ReactNode, ReactNode];
 }) {
   const body = useRef<HTMLDivElement>(null);
+  const drop = useRef(onFileDrop);
+  drop.current = onFileDrop;
+  const acceptsFiles = !!onFileDrop;
+  useLayoutEffect(() => {
+    if (acceptsFiles && body.current) return bindNoteDrop(body.current, (...args) => drop.current?.(...args));
+  }, [acceptsFiles]);
   const split = !!source && !!preview;
   const [ratio, setRatio] = useState(0.5);
   const [width, setWidth] = useState(0);
@@ -276,8 +285,9 @@ function EditorBody({ paneId, maxWidth, flipped, children: [source, preview] }: 
     <div
       id={"wiki-editor-body-" + paneId}
       ref={body}
+      data-note-drop={acceptsFiles ? "" : undefined}
       className={cn(
-        "mx-auto min-h-0 w-full min-w-0 flex-1",
+        "relative mx-auto min-h-0 w-full min-w-0 flex-1",
         split ? "grid grid-rows-1" : "flex",
         split && flipped && "[&>:first-child]:order-last [&>:last-child]:order-first [reading-flow:grid-rows]",
       )}
@@ -305,7 +315,7 @@ function EditorBody({ paneId, maxWidth, flipped, children: [source, preview] }: 
   );
 }
 
-export function NoteEditor({ paneId, doc, view, notes, heading, settings, root, onView, onChange, onReload, onSave, onClose, onOpenPath, onCreateNote, onError, onSplit, onFollowLink, onHoverNote, onHoverTag, onPasteFiles, onInsertTemplate, onRename, onDelete, onBack, onForward }: {
+export function NoteEditor({ paneId, doc, view, notes, heading, settings, root, onView, onChange, onReload, onSave, onClose, onOpenPath, onOpenFolder, onCreateNote, onError, onSplit, onFollowLink, onHoverNote, onHoverTag, onAttachFiles, onInsertTemplate, onRename, onDelete, onBack, onForward }: {
   paneId: string;
   doc: NoteDocument;
   view: NoteView;
@@ -319,13 +329,14 @@ export function NoteEditor({ paneId, doc, view, notes, heading, settings, root, 
   onSave: () => void;
   onClose: () => void;
   onOpenPath: (path: string, heading?: string) => void;
+  onOpenFolder?: (path: string) => void;
   onCreateNote: (name: string) => void;
   onError: (message: string) => void;
   onSplit: (direction: "right" | "down") => void;
   onFollowLink: () => void;
   onHoverNote?: (note: HoverNote | null, x: number, y: number, open?: boolean) => void;
   onHoverTag?: (tag: string | null, x: number, y: number, open?: boolean) => void;
-  onPasteFiles?: (files: File[]) => void;
+  onAttachFiles?: (files: File[] | string[], dropOffset?: number) => void;
   onInsertTemplate?: () => void;
   onRename?: () => void;
   onDelete?: () => void;
@@ -360,6 +371,20 @@ export function NoteEditor({ paneId, doc, view, notes, heading, settings, root, 
     editor?.focus();
     editor?.trigger("ce-wiki", action, null);
   }
+  const dropFiles: NoteDropHandler = (files, x, y, target) => {
+    const preview = previewRef.current;
+    const source = sourceRef.current;
+    let offset = doc.draft.length;
+    if (preview?.contains(target)) {
+      offset = previewDropOffset(preview, doc.draft, target, y);
+      preview.querySelector<HTMLElement>("[data-live-note]")?.focus({ preventScroll: true });
+    } else if (source) {
+      const position = source.getTargetAtClientPoint(x, y)?.position;
+      if (position) offset = source.getModel()?.getOffsetAt(position) ?? offset;
+    }
+    source?.focus();
+    onAttachFiles?.(files, offset);
+  };
   return (
     <section
       id={"wiki-editor-" + paneId}
@@ -374,21 +399,11 @@ export function NoteEditor({ paneId, doc, view, notes, heading, settings, root, 
         if (!media && files.length) {
           event.preventDefault();
           event.stopPropagation();
-          onPasteFiles?.(files);
+          onAttachFiles?.(files);
         }
-      }}
-      onDrop={event => {
-        const files = Array.from(event.dataTransfer?.files ?? []);
-        if (!media && files.length) {
-          event.preventDefault();
-          onPasteFiles?.(files);
-        }
-      }}
-      onDragOver={event => {
-        if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
       }}
     >
-      <div id={"wiki-editor-actions-" + paneId} className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 px-3 py-1.5 @[34rem]/editor:grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]">
+      <div id={"wiki-editor-actions-" + paneId} className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 px-3 py-1.5 @[34rem]/editor:grid-cols-[auto_minmax(0,1fr)_auto]">
         {(onBack || onForward) && (
           <div id={"wiki-nav-" + paneId} className="flex shrink-0 items-center gap-0.5">
             {onBack && <button id={"wiki-nav-back-" + paneId} type="button" title={navTitle("Back", "nav-back")} aria-label="Back" className={navButton} onClick={onBack}><ArrowLeft id={"wiki-nav-back-icon-" + paneId} size={14} aria-hidden="true" /></button>}
@@ -396,22 +411,31 @@ export function NoteEditor({ paneId, doc, view, notes, heading, settings, root, 
           </div>
         )}
         <nav id={"wiki-breadcrumb-" + paneId} aria-label="Document path" title={relative || doc.path}
-          className="col-span-full row-start-2 flex min-w-0 items-center justify-center text-zinc-300 @[34rem]/editor:col-start-2 @[34rem]/editor:col-end-3 @[34rem]/editor:row-start-1">
-          {folders.length > 0 && (
-            <>
-              <span className="min-w-0 truncate">
-                {folders.map((folder, index) => (
-                  <span key={index}>{index > 0 && <span className="text-zinc-500"> / </span>}{folder}</span>
-                ))}
+          className="col-span-full row-start-2 flex min-w-0 items-center justify-start text-zinc-300 @[34rem]/editor:col-start-2 @[34rem]/editor:col-end-3 @[34rem]/editor:row-start-1">
+          {folders.map((folder, index) => {
+            const path = folders.slice(0, index + 1).join("/");
+            return (
+              <span key={path} className="flex min-w-0 items-center">
+                <button
+                  id={"wiki-breadcrumb-folder-" + paneId + "-" + index}
+                  type="button"
+                  className="min-w-0 truncate rounded-sm enabled:cursor-pointer enabled:hover:underline focus-visible:ring-1 focus-visible:ring-sky-500"
+                  title={"Open " + path + " in Files"}
+                  aria-label={"Open " + path + " in Files"}
+                  disabled={!onOpenFolder}
+                  onClick={() => onOpenFolder?.(path)}
+                >
+                  {folder}
+                </button>
+                <span aria-hidden="true" className="shrink-0 whitespace-pre text-zinc-500"> / </span>
               </span>
-              <span className="shrink-0 whitespace-pre text-zinc-500"> / </span>
-            </>
-          )}
+            );
+          })}
           <button
             id={"wiki-editor-name-" + paneId}
             aria-current="page"
             type="button"
-            className="max-w-full shrink-0 truncate rounded-sm not-only:max-w-[calc(100%-3rem)] enabled:cursor-pointer enabled:hover:underline focus-visible:ring-1 focus-visible:ring-sky-500"
+            className="max-w-full shrink-0 truncate rounded-sm not-only:max-w-[60%] enabled:cursor-pointer enabled:hover:underline focus-visible:ring-1 focus-visible:ring-sky-500"
             title={onRename ? "Rename " + fileName(doc.path) : doc.path}
             aria-label={onRename ? "Rename " + fileName(doc.path) : undefined}
             disabled={!onRename}
@@ -467,7 +491,8 @@ export function NoteEditor({ paneId, doc, view, notes, heading, settings, root, 
       )}
       {media ? <Media key={doc.path} paneId={paneId} path={doc.path} mtime={doc.file.mtimeMs} /> : doc.file.binary || doc.file.tooLarge ?
         <p id={"wiki-unsupported-" + paneId} className="p-4">This binary or oversized file cannot be edited as text.</p> :
-        <EditorBody paneId={paneId} maxWidth={maxWidth} flipped={flipped}>
+        <EditorBody paneId={paneId} maxWidth={maxWidth} flipped={flipped}
+          onFileDrop={note && root && onAttachFiles ? dropFiles : undefined}>
           {showSource && <TextEditor instance={sourceRef} notes={notes} paneId={paneId} path={doc.path} draft={doc.draft} settings={settings} onChange={onChange} onContextMenu={(x, y) => setMenu({ x, y, source: true })} />}
           {showPreview && (
             <NotePreview
@@ -583,8 +608,8 @@ export function WorkspaceTabs({ settings, paneId, paths, docs, active, root, clo
   const anchor = useRef(active);
   const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null);
   const dropIndex = useWikiStripDrop(paneId);
-  const selectedPaths = paths.filter(path => selected.includes(path));
-  const selectedSet = new Set(selectedPaths);
+  const selectedSet = new Set(selected);
+  const selectedPaths = paths.filter(path => selectedSet.has(path));
 
   function closeTargets(targets: string[]) {
     setMenu(null);
@@ -600,6 +625,11 @@ export function WorkspaceTabs({ settings, paneId, paths, docs, active, root, clo
     setSelected(current => current.filter(path => paths.includes(path)));
   }, [paths.join("\0")]);
 
+  // Navigation outside the strip starts a new selection at the newly active tab.
+  useEffect(() => {
+    setSelected(current => current.length ? [] : current);
+  }, [active]);
+
   useEffect(() => {
     if (!selected.length) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -609,9 +639,12 @@ export function WorkspaceTabs({ settings, paneId, paths, docs, active, root, clo
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selected.length]);
 
-  function choose(path: string, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) {
+  function choose(path: string, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }, start = active) {
     if (event.shiftKey) {
-      const from = paths.indexOf(anchor.current || active || path);
+      // Keep a fixed end while extending or shrinking a live range. After a close
+      // or Escape, the old anchor may be gone or belong to a previous selection.
+      if (!selectedPaths.length || !paths.includes(anchor.current)) anchor.current = start || path;
+      const from = paths.indexOf(anchor.current);
       const to = paths.indexOf(path);
       if (from >= 0 && to >= 0) {
         setSelected(paths.slice(Math.min(from, to), Math.max(from, to) + 1));
@@ -635,7 +668,8 @@ export function WorkspaceTabs({ settings, paneId, paths, docs, active, root, clo
   const menuIndex = menu ? paths.indexOf(menu.path) : -1;
   const menuTargets = menu && selectedSet.has(menu.path) ? selectedPaths : menu ? [menu.path] : [];
   return (
-    <div id={"wiki-tabs-" + paneId} data-wiki-strip={paneId} role="tablist"
+    <div id={"wiki-tabs-" + paneId} data-wiki-strip={paneId} role="tablist" aria-multiselectable="true"
+      ref={bindWikiTabScroll}
       style={{ height: `${settings.tabHeight / 16}rem` }}
       className="wiki-tabs-scroll flex shrink-0 items-stretch gap-1 overflow-x-auto overflow-y-hidden bg-zinc-800 px-3 pt-1.5">
       {paths.map((path, index) => (
@@ -647,7 +681,7 @@ export function WorkspaceTabs({ settings, paneId, paths, docs, active, root, clo
           path={path}
           doc={docs.find(item => item.path === path)}
           active={active === path}
-          selected={selectedSet.has(path)}
+          selected={selectedPaths.length ? selectedSet.has(path) : undefined}
           dropBefore={dropIndex === index}
           dropAfter={dropIndex === index + 1 && index === paths.length - 1}
           onChoose={choose}
@@ -726,10 +760,10 @@ function WikiTab({ tabStyle, paneId, index, path, doc, active, selected, dropBef
   path: string;
   doc?: NoteDocument;
   active: boolean;
-  selected: boolean;
+  selected?: boolean;
   dropBefore: boolean;
   dropAfter: boolean;
-  onChoose: (path: string, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => void;
+  onChoose: (path: string, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }, start?: string) => void;
   onClose: (path: string) => void;
   onOpenMenu: (path: string, x: number, y: number) => void;
 }) {
@@ -748,7 +782,8 @@ function WikiTab({ tabStyle, paneId, index, path, doc, active, selected, dropBef
       data-wiki-tab={path}
       title={graph ? title : path}
       aria-label={graph ? title : path}
-      aria-selected={active || selected}
+      aria-current={active || undefined}
+      aria-selected={selected ?? active}
       tabIndex={0}
       style={{
         fontSize: `${tabStyle.tabFontSize / 16}rem`,
@@ -757,8 +792,7 @@ function WikiTab({ tabStyle, paneId, index, path, doc, active, selected, dropBef
       className={cn(
         "relative flex shrink-0 cursor-pointer items-center gap-3 rounded-t-lg pr-1.5 pl-3 leading-tight select-none outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-500",
         active ? "wiki-tab-current z-10 bg-zinc-950 text-zinc-100" : "text-zinc-300 hover:bg-zinc-900/60",
-        selected && "text-zinc-100 ring-1 ring-inset ring-sky-400/60",
-        selected && !active && "bg-sky-500/15",
+        selected && "bg-sky-500/25 text-zinc-100 ring-1 ring-inset ring-sky-400/75 hover:bg-sky-500/30",
         dropBefore && "editor-tab-drop-before",
         dropAfter && "editor-tab-drop-after",
         dragging && "opacity-40",
@@ -781,7 +815,16 @@ function WikiTab({ tabStyle, paneId, index, path, doc, active, selected, dropBef
         onOpenMenu(path, event.clientX, event.clientY);
       }}
       onKeyDown={event => {
-        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+        if (event.target !== event.currentTarget) return;
+        if (event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
+            (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+          event.preventDefault();
+          const next = event.key === "ArrowLeft" ? event.currentTarget.previousElementSibling : event.currentTarget.nextElementSibling;
+          if (next instanceof HTMLElement && next.dataset.wikiTab) {
+            onChoose(next.dataset.wikiTab, event, path);
+            next.focus();
+          }
+        } else if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           onChoose(path, event);
         }

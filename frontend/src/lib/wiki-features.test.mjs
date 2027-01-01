@@ -12,7 +12,7 @@ const { setNoteProperty, parsePropertyInput } = await import("./wiki-properties.
 const { applyTemplate, uniqueNoteName } = await import("./wiki-templates.ts");
 const { insertNoteBlock, registerNoteEditor } = await import("./wiki-editors.ts");
 const { forceLayout, localGraphIds } = await import("./wiki-graph-layout.ts");
-const { bindWikiMouseNav, emptyNav, moveNav, pushNav } = await import("./wiki-nav.ts");
+const { bindWikiMouseNav, bindWikiTabScroll, emptyNav, moveNav, pushNav } = await import("./wiki-nav.ts");
 const { extractSelection, formatMarkdownTable, mergeNotes, rewriteTag, rewriteWikiTargets, splitNoteByHeadings } = await import("./wiki-refactor.ts");
 const { buildNote, brokenLinks, linkNotes, orphanNotes, otherVaultFiles } = await import("./wiki-index.ts");
 hooks.deregister();
@@ -125,6 +125,28 @@ test("graph layout keeps every note and local neighbors", () => {
   assert.equal(points.length, 90);
   const local = localGraphIds("A.md", [{ from: "A.md", to: "B.md" }, { from: "C.md", to: "D.md" }], 1);
   assert.deepEqual([...local].sort(), ["A.md", "B.md"]);
+});
+
+test("vertical wheel scrolls tabs only while the strip overflows", () => {
+  const strip = Object.assign(new EventTarget(), { clientWidth: 300, scrollWidth: 300, scrollLeft: 0 });
+  const unbind = bindWikiTabScroll(strip);
+  function wheel(deltaY, extra) {
+    const event = new Event("wheel", { cancelable: true });
+    Object.assign(event, { deltaY, deltaX: 0, deltaMode: 0 }, extra);
+    strip.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+  assert.equal(wheel(80), false);
+  assert.equal(strip.scrollLeft, 0);
+  strip.scrollWidth = 600;
+  assert.equal(wheel(80), true);
+  assert.equal(strip.scrollLeft, 80);
+  assert.equal(wheel(-30), true);
+  assert.equal(wheel(40, { ctrlKey: true }), false);
+  assert.equal(wheel(2, { deltaX: 60 }), false);
+  assert.equal(strip.scrollLeft, 50);
+  unbind();
+  assert.equal(wheel(80), false);
 });
 
 test("graph navigation gets wheel tilts and side buttons before the enclosing editor", () => {

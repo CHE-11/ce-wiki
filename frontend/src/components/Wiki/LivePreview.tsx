@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
-import { findHeading } from "@/lib/markdown-links";
-import { mapPreviewPoint, mapPreviewRange } from "@/lib/markdown-preview-selection";
-import { extendSelection, selectionWindow, type TextSpan } from "@/lib/markdown-selection";
+import { mapPreviewPoint, mapPreviewRange, previewBlocks } from "@/lib/markdown-preview-selection";
+import { extendSelection, selectionWindow } from "@/lib/markdown-selection";
+import { liveSpan, type LiveSpan } from "@/lib/markdown-live";
 import type { VaultNote } from "@/lib/wiki-index";
 import { noteSelectionChanged, registerNoteEditor, type NoteEditorHandle } from "@/lib/wiki-editors";
 import { SLASH_COMMANDS } from "@/lib/wiki-templates";
@@ -17,10 +17,10 @@ type Props = {
   path: string;
   text: string;
   notes: VaultNote[];
-  heading?: string;
   showFrontmatter: boolean;
   showUnresolvedLinks: boolean;
-  foldHeadings: boolean;
+  folded?: ReadonlySet<number>;
+  onToggleFold: (line: number) => void;
   hoverPreview?: boolean;
   onChange: (text: string) => void;
   onOpenUrl: (href: string) => void;
@@ -31,11 +31,7 @@ type Props = {
   onInsertTemplate?: () => void;
 };
 
-type Block = TextSpan & { caret: number; selectionEnd?: number; backward?: boolean };
-
-function blocks(root: HTMLElement) {
-  return Array.from(root.querySelectorAll<HTMLElement>("[data-md-start]:not([data-md-body][hidden] *)"));
-}
+type Block = LiveSpan & { caret: number; selectionEnd?: number; backward?: boolean };
 
 function lineOf(element: HTMLElement) {
   return Number(element.dataset.mdStart) + Number(element.closest<HTMLElement>("[data-offset]")?.dataset.offset ?? 0);
@@ -57,19 +53,20 @@ function lineEnd(source: string, line: number) {
   return next < 0 ? source.length : next;
 }
 
-export function LivePreview({ id, paneId, path, text, notes, heading, showFrontmatter, showUnresolvedLinks, foldHeadings, hoverPreview = true, onChange, onOpenUrl, onOpenPath, onCreateNote, onHoverNote, onHoverTag, onInsertTemplate }: Props) {
+export function LivePreview({ id, paneId, path, text, notes, showFrontmatter, showUnresolvedLinks, folded, onToggleFold, hoverPreview = true, onChange, onOpenUrl, onOpenPath, onCreateNote, onHoverNote, onHoverTag, onInsertTemplate }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const suppressClick = useRef(false);
+  const revealNeighbor = useRef(false);
   const draggingField = useRef(false);
   const fromPreview = useRef(false);
   const finishSelection = useRef<(event: MouseEvent) => void>(() => {});
   const [block, setBlock] = useState<Block | null>(null);
   const [slash, setSlash] = useState(false);
-  const [folded, setFolded] = useState<ReadonlySet<number>>(() => new Set());
   const history = useRef<string[]>([]);
   const future = useRef<string[]>([]);
   const active = block;
+  const split = active && !active.inline;
   const before = active ? text.slice(0, active.start) : text;
   const after = active ? text.slice(active.end) : "";
   const value = active ? text.slice(active.start, active.end) : "";
@@ -79,40 +76,46 @@ export function LivePreview({ id, paneId, path, text, notes, heading, showFrontm
 
   const toggle = useCallback((line: number) => {
     setBlock(null);
-    setFolded(current => {
-      const next = new Set(current);
-      if (!next.delete(line)) next.add(line);
-      return next;
-    });
-  }, []);
+    onToggleFold(line);
+  }, [onToggleFold]);
 
-  const prefixFolds = useMemo(() => foldHeadings ? { id, folded, toggle, offset: 0, continues: Boolean(active) } : null, [id, folded, toggle, active, foldHeadings]);
-  const suffixFolds = useMemo(() => foldHeadings ? { id, folded, toggle, offset: endLine - 1, continues: false } : null, [id, folded, toggle, endLine, foldHeadings]);
-
-  useLayoutEffect(() => {
-    if (!heading || !root.current) return;
-    const headings = Array.from(root.current.querySelectorAll<HTMLElement>(":is(h1,h2,h3,h4,h5,h6):not([data-toc-title])"));
-    findHeading(headings, heading)?.scrollIntoView({ block: "start" });
-  }, [heading, text]);
+  const prefixFolds = useMemo(() => folded ? { id, folded, toggle, offset: 0, continues: Boolean(split) } : null, [id, folded, toggle, split]);
+  const suffixFolds = useMemo(() => folded ? { id, folded, toggle, offset: endLine - 1, continues: false } : null, [id, folded, toggle, endLine]);
 
   useLayoutEffect(() => {
     const field = input.current;
-    if (!field || !active) return;
+    if (!active) return;
+    if (!field) {
+      // An edit can turn the line into a different block (e.g. a divider),
+      // or remove it altogether. Keep the caret in a source editor then.
+      if (active.inline) setBlock(selectionWindow(text, active.start + active.caret, active.start + active.caret));
+      return;
+    }
     field.focus({ preventScroll: true });
     field.setSelectionRange(active.caret, active.selectionEnd ?? active.caret, active.backward ? "backward" : "forward");
-  }, [active]);
+    if (revealNeighbor.current) {
+      revealNeighbor.current = false;
+      field.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [active, text]);
 
   useEffect(noteSelectionChanged, [active]);
 
-  function extent(node: HTMLElement | undefined): TextSpan {
+  function extent(node: HTMLElement | undefined): LiveSpan {
     if (!node) return { start: text.lastIndexOf("\n") + 1, end: text.length };
     const first = lineOf(node);
     const last = first + Number(node.dataset.mdEnd) - Number(node.dataset.mdStart);
-    return { start: lineStart(text, first), end: lineEnd(text, last) };
+    const start = lineStart(text, first);
+    const end = lineEnd(text, last);
+    return node.hasAttribute("data-md-inline")
+      ? liveSpan(text, start, end, node.tagName, node.hasAttribute("data-md-link"))
+      : { start, end };
   }
 
-  function select(anchor: number, focus: number, span?: TextSpan) {
-    setBlock(selectionWindow(text, anchor, focus, span));
+  function select(anchor: number, focus: number, span?: LiveSpan) {
+    if (span?.inline && Math.min(anchor, focus) >= span.start && Math.max(anchor, focus) <= span.end) {
+      setBlock({ ...span, caret: Math.min(anchor, focus) - span.start, selectionEnd: Math.max(anchor, focus) - span.start, backward: anchor > focus });
+    } else setBlock(selectionWindow(text, anchor, focus, span));
   }
 
   function edit(node: HTMLElement | undefined, atEnd = false) {
@@ -122,7 +125,7 @@ export function LivePreview({ id, paneId, path, text, notes, heading, showFrontm
   }
 
   function pointInSource(node: Node, offset: number, edge?: "start" | "end") {
-    return root.current ? mapPreviewPoint(root.current, text, node, offset, extent, active?.end ?? 0, edge) : null;
+    return root.current ? mapPreviewPoint(root.current, text, node, offset, extent, split ? active.end : 0, edge) : null;
   }
 
   finishSelection.current = event => {
@@ -146,11 +149,12 @@ export function LivePreview({ id, paneId, path, text, notes, heading, showFrontm
       if (!selection?.rangeCount || selection.isCollapsed) return;
       if (!pane.contains(selection.anchorNode) && !pane.contains(selection.focusNode)) return;
       const range = selection.getRangeAt(0);
-      const mapped = mapPreviewRange(pane, text, range, extent, active?.end ?? 0);
+      const mapped = mapPreviewRange(pane, text, range, extent, split ? active.end : 0);
       if (!mapped) return;
       const backward = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
       selection.removeAllRanges();
-      select(backward ? mapped.right.pos : mapped.left.pos, backward ? mapped.left.pos : mapped.right.pos, { start: mapped.left.span.start, end: mapped.right.span.end });
+      const span = mapped.left.span.start === mapped.right.span.start ? mapped.left.span : { start: mapped.left.span.start, end: mapped.right.span.end };
+      select(backward ? mapped.right.pos : mapped.left.pos, backward ? mapped.left.pos : mapped.right.pos, span);
     }
     suppressClick.current = true;
   };
@@ -193,18 +197,152 @@ export function LivePreview({ id, paneId, path, text, notes, heading, showFrontm
 
   function change(nextValue: string, advance = false, join?: "before" | "after", position = -1) {
     if (!active) return;
-    const first = join === "before" ? startLine - 1 : startLine;
-    const last = join === "after" ? endLine + 1 : endLine;
-    const start = lineStart(text, first);
-    const stop = lineEnd(text, last);
-    let next = nextValue;
-    if (join === "before") next = text.slice(start, active.start - 1) + nextValue;
-    if (join === "after") next = nextValue + text.slice(active.end + 1, stop);
-    const caret = join === "before" ? active.start - start - 1 : join === "after" ? value.length : position;
-    commit(text.slice(0, start) + next + text.slice(stop));
-    const end = start + next.length;
-    setBlock({ start: advance ? end : start, caret: advance ? 0 : caret, end });
+    const start = active.start - (join === "before" ? 1 : 0);
+    const stop = active.end + (join === "after" ? 1 : 0);
+    const next = text.slice(0, start) + nextValue + text.slice(stop);
+    commit(next);
+    const end = start + nextValue.length;
+    const caret = join === "before" ? start : join === "after" || position < 0 ? end : start + position;
+    if (advance) setBlock({ start: end, caret: 0, end });
+    else if (active.inline && !join && !nextValue.includes("\n")) setBlock({ start, end, inline: true, link: active.link, caret: caret - start });
+    else setBlock(selectionWindow(next, caret, caret, { start, end }));
   }
+
+  const editor = active ? (
+    <>
+      <textarea
+        id={id + "-edit"}
+        ref={input}
+        {...picker.attributes}
+        aria-label={active.link ? "Edit link text" : "Edit Markdown block"}
+        title={active.link ? "Press F2 to edit link Markdown" : undefined}
+        data-md-start={split ? startLine : undefined}
+        data-md-end={split ? endLine : undefined}
+        rows={1}
+        className={cn(
+          "w-full resize-none border-0 bg-transparent p-0 outline-none [field-sizing:content]",
+          active.inline ? "inline-block align-top" : "block",
+          split && before.trim() && (/\n[ \t]*\n$/.test(before) ? "mt-[1lh]" : "mt-2"),
+          split && after.trim() && (/^\n[ \t]*\n/.test(after) ? "mb-[1lh]" : "mb-2"),
+        )}
+        value={value}
+        onSelect={noteSelectionChanged}
+        onChange={event => {
+          const next = event.currentTarget.value;
+          setSlash(!active.link && /^\/[^\n]*$/.test(next.trim()));
+          change(next, false, undefined, event.currentTarget.selectionStart);
+          picker.update(event.currentTarget, active.link === "wiki");
+        }}
+        onKeyDown={event => {
+          const field = event.currentTarget;
+          if (event.nativeEvent.isComposing || picker.keyDown(event)) return;
+          const atStart = field.selectionStart === 0 && field.selectionEnd === 0;
+          const atEnd = field.selectionStart === value.length;
+          const crossesEdge = (atStart && (event.key === "ArrowLeft" || event.key === "Backspace")) ||
+            (atEnd && (event.key === "ArrowRight" || event.key === "Delete"));
+          if (active.link && (event.key === "F2" || (!event.shiftKey && crossesEdge))) {
+            event.preventDefault();
+            picker.dismiss();
+            const row = field.closest<HTMLElement>("[data-md-start]")!;
+            const span = liveSpan(text, lineStart(text, startLine), lineEnd(text, startLine), row.tagName, false);
+            const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+            const pos = active.start + field.selectionStart + offset;
+            select(pos, pos, span);
+            return;
+          }
+          if (slash && event.key === "Escape") {
+            event.preventDefault();
+            setSlash(false);
+            return;
+          }
+          if (event.key === "Escape" || (event.key === "Enter" && (event.ctrlKey || event.metaKey))) {
+            event.preventDefault();
+            setBlock(null);
+            root.current?.focus({ preventScroll: true });
+          } else if (event.shiftKey) {
+            const backward = field.selectionDirection === "backward";
+            const anchor = active.start + (backward ? field.selectionEnd : field.selectionStart);
+            const focus = active.start + (backward ? field.selectionStart : field.selectionEnd);
+            const span = active.inline && (event.key === "ArrowUp" || event.key === "ArrowDown")
+              ? { start: lineStart(text, startLine), end: lineEnd(text, endLine) } : active;
+            const next = extendSelection(text, span, focus, event.key, event.ctrlKey || event.metaKey);
+            if (next !== null) {
+              event.preventDefault();
+              select(anchor, next, active);
+            }
+          } else if (field.selectionStart === field.selectionEnd && root.current) {
+            if (active.link && event.key === "Enter" && atEnd) {
+              event.preventDefault();
+              const end = lineEnd(text, startLine);
+              commit(text.slice(0, end) + "\n" + text.slice(end));
+              setBlock({ start: end + 1, end: end + 1, caret: 0 });
+              return;
+            }
+            if (event.key === "Backspace" && field.selectionStart === 0 && active.start > 0) {
+              event.preventDefault();
+              change(value, false, "before");
+              return;
+            }
+            if (event.key === "Delete" && atEnd && active.end < text.length) {
+              event.preventDefault();
+              change(value, false, "after");
+              return;
+            }
+            if (event.key === "Enter" && atEnd && value.endsWith("\n") && !/^\s*(```|~~~)/.test(value)) {
+              event.preventDefault();
+              change(value + "\n", true);
+              return;
+            }
+            const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
+            const singleRow = vertical && active.inline && field.clientHeight <= Math.ceil(parseFloat(getComputedStyle(field).lineHeight));
+            const prev = (event.key === "ArrowUp" || event.key === "ArrowLeft") && (singleRow || field.selectionStart === 0);
+            const next = (event.key === "ArrowDown" || event.key === "ArrowRight") && (singleRow || atEnd);
+            if (!prev && !next) return;
+            if (event.key === "ArrowLeft" && active.inline && before && !before.endsWith("\n")) {
+              event.preventDefault();
+              select(active.start - 1, active.start - 1);
+              return;
+            }
+            const items = previewBlocks(root.current);
+            const current = field.closest<HTMLElement>("[data-md-start]")!;
+            const neighbor = items[items.indexOf(current) + (prev ? -1 : 1)];
+            if (neighbor) {
+              event.preventDefault();
+              revealNeighbor.current = true;
+              if (singleRow) {
+                const span = extent(neighbor);
+                const pos = Math.min(span.end, span.start + field.selectionStart);
+                select(pos, pos, span);
+              } else edit(neighbor, prev);
+            }
+          }
+        }}
+      />
+      {slash && (
+        <span className="relative block">
+          <span id={id + "-slash"} className="absolute top-0 left-0 z-10 max-h-72 overflow-y-auto rounded border border-zinc-700 bg-zinc-900 py-1">
+            {SLASH_COMMANDS.filter(command => command.label.toLowerCase().includes(value.replace(/^\//, "").toLowerCase()) || command.id.includes(value.replace(/^\//, "").toLowerCase())).map(command => (
+              <button
+                id={id + "-slash-" + command.id}
+                key={command.id}
+                type="button"
+                className="block w-full px-3 py-1 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+                onClick={() => {
+                  setSlash(false);
+                  if (command.id === "template") {
+                    change("");
+                    onInsertTemplate?.();
+                  } else change(command.insert);
+                }}
+              >
+                {command.label}
+              </button>
+            ))}
+          </span>
+        </span>
+      )}
+    </>
+  ) : null;
 
   const render = (source: string, key: string, documentStart: boolean) => (
     <NoteMarkdown
@@ -212,11 +350,12 @@ export function LivePreview({ id, paneId, path, text, notes, heading, showFrontm
       path={path}
       text={source}
       draft={text}
+      live={active?.inline ? { line: startLine, editor } : {}}
       notes={notes}
       showFrontmatter={showFrontmatter}
       showUnresolvedLinks={showUnresolvedLinks}
       documentStart={documentStart}
-      finishEdit={active && documentStart ? () => setBlock(null) : undefined}
+      finishEdit={split && documentStart ? () => setBlock(null) : undefined}
       hoverPreview={hoverPreview}
       onOpenUrl={onOpenUrl}
       onOpenPath={onOpenPath}
@@ -238,7 +377,7 @@ export function LivePreview({ id, paneId, path, text, notes, heading, showFrontm
       ref={root}
       data-live-note=""
       tabIndex={0}
-      className="min-h-0 flex-1 overflow-auto px-6 py-4 select-text outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-500 [&_[data-md-start]]:cursor-text"
+      className="min-h-full px-6 py-4 select-text outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-500 [&_[data-md-start]]:cursor-text"
       onMouseDownCapture={event => {
         suppressClick.current = false;
         fromPreview.current = !(event.target instanceof Element && event.target.closest("[data-wiki-image]"));
@@ -252,16 +391,23 @@ export function LivePreview({ id, paneId, path, text, notes, heading, showFrontm
       }}
       onClick={event => {
         const target = event.target as HTMLElement;
-        if (target.closest("a,textarea,summary,button,nav") || window.getSelection()?.type === "Range") return;
+        if (target.closest("a,textarea,input,summary,button,nav") || window.getSelection()?.type === "Range") return;
         const node = target.closest<HTMLElement>("[data-md-start]");
         if (!node) {
           if (active) setBlock(null);
-          else edit(blocks(event.currentTarget).pop(), true);
+          else edit(previewBlocks(event.currentTarget).pop(), true);
           return;
         }
         const point = document.caretRangeFromPoint(event.clientX, event.clientY);
         const hit = point && pointInSource(point.startContainer, point.startOffset);
         if (!hit) return edit(node);
+        // WebView2 can return offset zero for whitespace after a parent list
+        // label when a nested list follows the text node.
+        if (hit.pos === hit.span.start && node.tagName === "LI" && point.startContainer.nodeType === Node.TEXT_NODE) {
+          const label = document.createRange();
+          label.selectNodeContents(point.startContainer);
+          if (event.clientX > label.getBoundingClientRect().right) hit.pos = hit.span.end;
+        }
         if (event.shiftKey && active && input.current) {
           const field = input.current;
           const anchor = active.start + (field.selectionDirection === "backward" ? field.selectionEnd : field.selectionStart);
@@ -286,106 +432,13 @@ export function LivePreview({ id, paneId, path, text, notes, heading, showFrontm
     >
       <div id={id + "-body"} className="text-zinc-200">
         <MarkdownFolds.Provider value={prefixFolds}>
-          {render(before, id + "-before", true)}
+          {render(split ? before : text, id + "-before", true)}
         </MarkdownFolds.Provider>
-        {active ? (
-          <textarea
-            id={id + "-edit"}
-            ref={input}
-            {...picker.attributes}
-            aria-label="Edit Markdown block"
-            data-md-start={startLine}
-            data-md-end={endLine}
-            rows={1}
-            className={cn(
-              "block w-full resize-none border-0 bg-transparent p-0 outline-none [field-sizing:content]",
-              before.trim() && (/\n[ \t]*\n$/.test(before) ? "mt-[1lh]" : "mt-2"),
-              after.trim() && (/^\n[ \t]*\n/.test(after) ? "mb-[1lh]" : "mb-2"),
-            )}
-            value={value}
-            onSelect={noteSelectionChanged}
-            onChange={event => {
-              const next = event.currentTarget.value;
-              setSlash(/^\/[^\n]*$/.test(next.trim()));
-              change(next, false, undefined, event.currentTarget.selectionStart);
-              picker.update(event.currentTarget);
-            }}
-            onKeyDown={event => {
-              const field = event.currentTarget;
-              if (event.nativeEvent.isComposing || picker.keyDown(event)) return;
-              if (slash && event.key === "Escape") {
-                event.preventDefault();
-                setSlash(false);
-                return;
-              }
-              if (event.key === "Escape" || (event.key === "Enter" && (event.ctrlKey || event.metaKey))) {
-                event.preventDefault();
-                setBlock(null);
-                root.current?.focus({ preventScroll: true });
-              } else if (event.shiftKey) {
-                const backward = field.selectionDirection === "backward";
-                const anchor = active.start + (backward ? field.selectionEnd : field.selectionStart);
-                const focus = active.start + (backward ? field.selectionStart : field.selectionEnd);
-                const next = extendSelection(text, active, focus, event.key, event.ctrlKey || event.metaKey);
-                if (next !== null) {
-                  event.preventDefault();
-                  select(anchor, next, active);
-                }
-              } else if (field.selectionStart === field.selectionEnd && root.current) {
-                const atEnd = field.selectionEnd === value.length;
-                if (event.key === "Backspace" && field.selectionStart === 0 && active.start > 0) {
-                  event.preventDefault();
-                  change(value, false, "before");
-                  return;
-                }
-                if (event.key === "Delete" && atEnd && active.end < text.length) {
-                  event.preventDefault();
-                  change(value, false, "after");
-                  return;
-                }
-                if (event.key === "Enter" && atEnd && value.endsWith("\n") && !/^\s*(```|~~~)/.test(value)) {
-                  event.preventDefault();
-                  change(value + "\n", true);
-                  return;
-                }
-                const prev = (event.key === "ArrowUp" || event.key === "ArrowLeft") && field.selectionStart === 0;
-                const next = (event.key === "ArrowDown" || event.key === "ArrowRight") && atEnd;
-                if (!prev && !next) return;
-                const items = blocks(root.current);
-                const neighbor = items[items.indexOf(field) + (prev ? -1 : 1)];
-                if (neighbor) {
-                  event.preventDefault();
-                  edit(neighbor, prev);
-                }
-              }
-            }}
-          />
-        ) : null}
+        {split && editor}
         {active && picker.popup}
-        {slash && active && (
-          <div id={id + "-slash"} className="mb-2 rounded border border-zinc-700 bg-zinc-900 py-1">
-            {SLASH_COMMANDS.filter(command => command.label.toLowerCase().includes(value.replace(/^\//, "").toLowerCase()) || command.id.includes(value.replace(/^\//, "").toLowerCase())).map(command => (
-              <button
-                id={id + "-slash-" + command.id}
-                key={command.id}
-                type="button"
-                className="block w-full px-3 py-1 text-left text-xs text-zinc-200 hover:bg-zinc-800"
-                onClick={() => {
-                  setSlash(false);
-                  if (command.id === "template") {
-                    change("");
-                    onInsertTemplate?.();
-                  } else change(command.insert);
-                }}
-              >
-                {command.label}
-              </button>
-            ))}
-          </div>
-        )}
         <div id={id + "-tail"} data-offset={endLine - 1}>
           <MarkdownFolds.Provider value={suffixFolds}>
-            {after ? render(after, id + "-after", false) : null}
+            {split && after ? render(after, id + "-after", false) : null}
           </MarkdownFolds.Provider>
         </div>
       </div>

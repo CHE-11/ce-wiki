@@ -34,8 +34,10 @@ export function useWikiPicker(id: string, input: RefObject<HTMLTextAreaElement |
   const selected = Math.min(index, rows.length - 1);
   const listId = id + "-wiki-picker";
 
-  function update(field: HTMLTextAreaElement) {
-    const query = field.selectionStart === field.selectionEnd ? wikiQuery(field.value, field.selectionStart) : null;
+  function update(field: HTMLTextAreaElement, bareTarget = false) {
+    const query: WikiQuery | null = field.selectionStart !== field.selectionEnd ? null
+      : bareTarget ? { start: 0, end: field.value.length, query: field.value.slice(0, field.selectionStart), suffix: "" }
+      : wikiQuery(field.value, field.selectionStart);
     setRequest(query && query.headingOf == null ? query : null);
     setIndex(0);
   }

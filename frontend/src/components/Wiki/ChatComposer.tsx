@@ -24,6 +24,7 @@ type Props = {
   root: string;
   visible: boolean;
   running: boolean;
+  disabled?: boolean;
   skills: WikiSkill[];
   /** Vault-relative paths of the open tabs. */
   openPaths: string[];
@@ -33,7 +34,7 @@ type Props = {
   onError: (message: string) => void;
 };
 
-export function ChatComposer({ children, noImages, root, visible, running, skills, openPaths, onSend, onStop, onError }: Props) {
+export function ChatComposer({ children, noImages, root, visible, running, disabled, skills, openPaths, onSend, onStop, onError }: Props) {
   const [text, setText] = useState("");
   const textRef = useRef(text);
   const inputRef = useRef<ComposerInputHandle>(null);
@@ -173,7 +174,7 @@ export function ChatComposer({ children, noImages, root, visible, running, skill
 
   function submit() {
     const value = (inputRef.current?.readValue() ?? textRef.current).trim();
-    if (!value || running || imageBlocked(value)) return;
+    if (!value || disabled || running || imageBlocked(value)) return;
     changeText("");
     closeMenus();
     onSend(value);
@@ -258,7 +259,7 @@ export function ChatComposer({ children, noImages, root, visible, running, skill
               <Square id="wiki-chat-stop-icon" size={12} />
             </button>
           ) : (
-            <button id="wiki-chat-send" type="submit" aria-label="Send" title="Send" disabled={!text.trim() || imageBlocked(text)} className="inline-flex size-7 shrink-0 items-center justify-center rounded bg-zinc-100 text-zinc-900 disabled:opacity-40">
+            <button id="wiki-chat-send" type="submit" aria-label="Send" title="Send" disabled={disabled || !text.trim() || imageBlocked(text)} className="inline-flex size-7 shrink-0 items-center justify-center rounded bg-zinc-100 text-zinc-900 disabled:opacity-40">
               <ArrowUp id="wiki-chat-send-icon" size={14} />
             </button>
           )}

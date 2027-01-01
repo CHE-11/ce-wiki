@@ -1,7 +1,8 @@
 import type { LegacyVaultTabSizes } from "../../../types/git";
 import { listDirectory, standaloneDocument } from "./git-client";
-import { isImagePath, joinPath, relativeTo } from "./paths";
-import { createFile, createFolder, deleteProjectPath, importPaths, indexedFiles, readTextFile, renameProjectPath, statPath, writeTextFile } from "./workbench-client";
+import { fileName, isImagePath, joinPath, relativeTo } from "./paths";
+import { explorerDestination } from "./explorer-conflict";
+import { createFile, createFolder, deleteProjectPath, foldersPresent, importPaths, indexedFiles, readTextFile, renameProjectPath, statPath, writeTextFile } from "./workbench-client";
 import { saveAgentMedia } from "./agent-client";
 import { buildNote, linkNotes, noteCatalog, replaceNotes, type VaultNote } from "./wiki-index";
 import { rewriteTag, uniqueNotePath } from "./wiki-refactor";
@@ -263,22 +264,56 @@ export async function listVaultFolder(root: string, folder: string) {
   }
 }
 
-export async function saveAttachmentFile(root: string, folder: string, file: File) {
+/** Native drops supply paths. Browser drops and clipboard items can supply just bytes. */
+export async function prepareAttachments(root: string, folder: string, files: File[] | string[], current: () => boolean) {
+  const paths: string[] = [];
+  const errors: string[] = [];
+  const sources = files.map(file => typeof file === "string" ? file : (file as File & { path?: string }).path?.trim() || file);
+  const disk = sources.filter((item): item is string => typeof item === "string");
+  const isFolder = disk.length ? await foldersPresent(disk) : [];
+  const folders = new Set(disk.filter((_, index) => isFolder[index]));
+  for (const source of sources) {
+    if (!current()) break;
+    try {
+      if (typeof source === "string" && folders.has(source)) throw new Error("Drop individual files instead of a folder.");
+      paths.push(await saveAttachmentFile(root, folder, source));
+    } catch (error) {
+      const name = typeof source === "string" ? fileName(source) : source.name;
+      errors.push(name + ": " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+  return { paths, errors };
+}
+
+export async function saveAttachmentFile(root: string, folder: string, file: File | string) {
+  if (typeof file === "string") {
+    const relative = relativeTo(root, file);
+    if (relative !== null) {
+      if (!relative || relative.split("/").includes("..") || isHiddenVaultPath(relative)) throw new Error("Choose a visible vault file.");
+      const stat = await statPath(root, relative);
+      if (!stat.exists || stat.folder) throw new Error("File is no longer available.");
+      return relative;
+    }
+  }
   if (/[#\[\]|]/.test(folder) || folder.split("/").includes("..")) {
     throw new Error("Choose a folder inside this vault without #, brackets or | in Settings.");
   }
   await ensureFolder(root, folder);
-  const diskPath = (file as File & { path?: string }).path?.trim();
-  const name = file.name || "attachment";
-  const image = isImagePath(name) || file.type.startsWith("image/");
-  if (diskPath) {
-    const destination = image ? crypto.randomUUID() + "-" + name.replace(/[#\[\]|]/g, "_") : name;
-    const copied = await importPaths(root, folder, [diskPath], destination);
-    return slashPath(copied[0] ?? folder + "/" + destination);
+  const name = fileName(typeof file === "string" ? file : file.name) || "attachment";
+  const destination = await explorerDestination(name, item => statPath(root, folder + "/" + item), async () => "copy");
+  if (!destination) throw new Error("Could not choose an attachment name.");
+  async function copy(path: string, target: string) {
+    const [copied] = await importPaths(root, folder, [path], target);
+    if (!copied) throw new Error("The attachment was not copied.");
+    return slashPath(copied);
   }
+  if (typeof file === "string") return copy(file, destination.name);
+  const image = isImagePath(name) || file.type.startsWith("image/");
   if (!image && (/^(text\/|application\/(json|xml|javascript))/.test(file.type) || /\.(md|txt|csv|json)$/i.test(name))) {
-    const relative = slashPath(folder.replace(/\/+$/, "") + "/" + name);
-    await writeNoteText(root, relative, await file.text());
+    const relative = slashPath(folder + "/" + destination.name);
+    const text = await file.text();
+    await createFile(root, relative);
+    await writeNoteText(root, relative, text);
     return relative;
   }
   const buffer = new Uint8Array(await file.arrayBuffer());
@@ -286,9 +321,7 @@ export async function saveAttachmentFile(root: string, folder: string, file: Fil
   for (const byte of buffer) binary += String.fromCharCode(byte);
   const saved = await saveAgentMedia(name, file.type || "application/octet-stream", btoa(binary));
   // The native media name includes a timestamp and sequence, even for consecutive image.png pastes.
-  const destination = image ? saved.name : name;
-  const copied = await importPaths(root, folder, [saved.path], destination);
-  return slashPath(copied[0] ?? folder + "/" + destination);
+  return copy(saved.path, image ? saved.name : destination.name);
 }
 
 export async function listTemplates(root: string, folder: string) {

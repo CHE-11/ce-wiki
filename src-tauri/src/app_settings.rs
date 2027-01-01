@@ -684,7 +684,7 @@ pub struct AgentSettings {
     pub permission_allow: Vec<PermissionRule>,
     /// Saved work-mode overlays and custom modes. Empty means the built-in catalog.
     #[serde(default)]
-    pub work_modes: Vec<crate::agents::modes::ModeDefinition>,
+    pub work_modes: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1251,7 +1251,6 @@ pub fn app_settings(app: &AppHandle) -> Result<AppSettings, String> {
         let migration = crate::app_storage::migrate(app,"","");
         let mut loaded = load_locked(app)?;
         if let Err(error)=migration {loaded.warning.get_or_insert(error);}
-        crate::agents::configure_performance(&loaded.file.agents);
         Ok(view_of(&loaded))
     })
 }
@@ -1391,7 +1390,6 @@ pub fn patch_app_settings(app: &AppHandle, patch: AppSettingsPatch) -> Result<()
         }
         file.normalize_in_place();
         write_portable_file(&path, &file)?;
-        crate::agents::configure_performance(&file.agents);
         if let Some(dir) = path.parent() {
             cache_settings_file(&dir.to_string_lossy(), Some(&cached_settings_path()), &file);
         }

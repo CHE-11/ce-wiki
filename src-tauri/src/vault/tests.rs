@@ -340,3 +340,47 @@ fn large_vault() {
     time("run begin", &|| runs::begin(&store, &dir.root, "r", "", None).unwrap());
     time("run finish", &|| drop(runs::finish(&store, &dir.root, "r", false).unwrap()));
 }
+
+#[test]
+fn gateway_tools_enforce_mode_paths_snapshot_and_undo() {
+    use super::harness::{Harness,schemas};
+    let dir = Dir::new();
+    dir.write(".agentignore", "Private/\n");
+    let mut h = Harness { vault: dir.vault(), edit:false, seen: Default::default() };
+    let create=json!({"path":"A.md","text":"first"});
+    assert_eq!(schemas(false).len(),3);
+    assert!(h.propose("create_note",&create).is_err());
+    h.edit=true;
+    for path in ["../bad.md","/bad.md","x.txt",".git/bad.md","Private/secret.md",".ce-ade-vault/settings.md","nested/.ssh/a.md"] {
+        assert!(h.propose("create_note",&json!({"path":path,"text":"x"})).is_err(),"{path}");
+    }
+    let apply=|h:&mut Harness,name:&str,args:&Value| {
+        let p=h.propose(name,args).unwrap();
+        assert_eq!(p.individual,matches!(name,"delete_note"|"rename_note"));
+        h.commit(&dir.store(),"knowledge-vault",p).unwrap()
+    };
+    let created=apply(&mut h,"create_note",&create);
+    assert!(h.propose("update_note",&create).is_err());
+    h.read("read_note",&create).unwrap();
+    let update=json!({"path":"A.md","text":"second"});
+    let stale=h.propose("update_note",&update).unwrap();
+    dir.write("A.md","outside edit");
+    assert!(h.commit(&dir.store(),"knowledge-vault",stale).is_err());
+    assert_eq!(dir.read("A.md").unwrap(),"outside edit");
+    dir.write("A.md","first");
+    h.read("read_note",&create).unwrap();
+    let updated=apply(&mut h,"update_note",&update);
+    h.read("read_note",&create).unwrap();
+    let rename=json!({"path":"A.md","destination":"Folder/B.md"});
+    let renamed=apply(&mut h,"rename_note",&rename);
+    assert_eq!(renamed.files[0].kind,Kind::Renamed);
+    assert!(dir.read("A.md").is_none());
+    let b=json!({"path":"Folder/B.md"});
+    h.read("read_note",&b).unwrap();
+    let deleted=apply(&mut h,"delete_note",&b);
+    assert!(dir.read("Folder/B.md").is_none());
+    for (run,path,expected) in [(&deleted,"Folder/B.md",Some("second")),(&renamed,"A.md",Some("second")),(&updated,"A.md",Some("first")),(&created,"A.md",None)] {
+        assert!(runs::undo(&dir.store(),&dir.root,&run.id,None).unwrap().skipped.is_empty());
+        assert_eq!(dir.read(path).as_deref(),expected);
+    }
+}

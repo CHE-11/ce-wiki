@@ -16,7 +16,7 @@ type Props = {
   run: VaultRun;
   onOpen: (path: string) => void;
   /** Notes that undo wrote, renamed or removed. Relative to the vault. */
-  onChanged: (paths: string[]) => void;
+  onChanged: (paths: string[], run: VaultRun) => void;
 };
 
 /** What one AI run changed, with a comparison for each note and undo. */
@@ -44,7 +44,7 @@ export function RunReceipt({ id, root, run, onOpen, onChanged }: Props) {
       const result = await vaultRunUndo(root, run.id);
       rememberVaultRun(result.run);
       setSkipped(result.skipped);
-      onChanged(run.files.flatMap(file => file.from ? [file.path, file.from] : [file.path]));
+      onChanged(run.files.flatMap(file => file.from ? [file.path, file.from] : [file.path]), result.run);
     } catch (caught) {
       setError(String(caught));
     } finally {

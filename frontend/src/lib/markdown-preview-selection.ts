@@ -7,7 +7,7 @@ function elementOf(node: Node) {
 }
 
 export function previewBlocks(root: HTMLElement) {
-  return Array.from(root.querySelectorAll<HTMLElement>("[data-md-start]:not([data-md-body][hidden] *)"));
+  return Array.from(root.querySelectorAll<HTMLElement>("[data-md-start]:not([data-md-body][hidden] *, :is(ul,ol):has(>li[data-md-start]))"));
 }
 
 function blockOf(root: HTMLElement, node: Node) {

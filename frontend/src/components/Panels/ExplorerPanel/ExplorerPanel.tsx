@@ -986,7 +986,8 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
 
   const autoReveal = chatFiles?.autoReveal ?? true;
   useEffect(() => {
-    if (!autoReveal || !visible || !activeRowPath) return;
+    // A breadcrumb can open Files and select a folder in the same render.
+    if (reveal || !autoReveal || !visible || !activeRowPath) return;
     const frame = requestAnimationFrame(() => {
       selectSingle(activeRowPath);
       const missingParents = parentFolders(activeRowPath).filter((parent) => !expandedRef.current[parent]);
@@ -1014,7 +1015,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
       if (pendingAutoRevealRef.current === activeRowPath) pendingAutoRevealRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoReveal, visible, activeRowPath, stateKey]);
+  }, [reveal, autoReveal, visible, activeRowPath, stateKey]);
 
   useEffect(() => {
     const target = pendingAutoRevealRef.current;

@@ -1,15 +1,10 @@
-mod agent_cli;
-mod agent_permissions;
-mod agent_questions;
+mod gateway;
+mod media;
+mod protection;
 mod reader_files;
-mod agent_questions_mcp;
 mod agent_ignore;
 mod ignore_files;
-mod agent_models;
 mod agent_rules;
-mod agents;
-mod agent_cache;
-mod agent_runtime;
 mod all_projects;
 mod app_settings;
 mod settings_backup;
@@ -18,7 +13,6 @@ mod local_config;
 mod agent_transcripts;
 mod browser;
 mod cli;
-mod daemon;
 #[cfg(debug_assertions)]
 mod dev_feedback;
 mod loopback;
@@ -41,96 +35,18 @@ mod vault;
 mod watcher;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use tauri::{Emitter, Manager};
 
-pub use agent_questions::MCP_FLAG as QUESTION_MCP_FLAG;
-pub use agent_questions_mcp::serve as serve_question_mcp;
 pub use project_reader::{MCP_FLAG as PROJECT_READER_FLAG, serve as serve_project_reader};
 pub use vault::{MCP_FLAG as VAULT_MCP_FLAG, serve as serve_vault_mcp};
 
-/// Runs this process as the daemon or one of its MCP helpers. False for a normal start.
+/// Standalone read-only MCP helpers.
 pub fn headless() -> bool {
-    if daemon_headless() {
-        return true;
-    }
     let has = |flag: &str| std::env::args().any(|arg| arg == flag);
-    if has(PROJECT_READER_FLAG) {
-        serve_project_reader();
-        return true;
-    }
-    if has(VAULT_MCP_FLAG) {
-        serve_vault_mcp();
-        return true;
-    }
-    if has(QUESTION_MCP_FLAG) {
-        serve_question_mcp();
-        return true;
-    }
+    if has(PROJECT_READER_FLAG) { serve_project_reader(); return true; }
+    if has(VAULT_MCP_FLAG) { serve_vault_mcp(); return true; }
     false
-}
-
-/// Runs this process as the agents' daemon, or as one of its helpers. False for a normal start.
-fn daemon_headless() -> bool {
-    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    let has = |flag: &str| args.iter().any(|arg| arg == flag);
-    #[cfg(debug_assertions)]
-    if has(daemon::fake::FLAG) {
-        daemon::fake::provider();
-        return true;
-    }
-    #[cfg(debug_assertions)]
-    if has(agent_cli::VERSIONS_FLAG) {
-        agent_cli::print_versions(agents::PROVIDERS);
-        return true;
-    }
-    if let Some(at) = args.iter().position(|arg| arg == agents::GROK_HOOK_FLAG) {
-        agents::grok_hook(args.get(at + 1).map(Path::new));
-        return true;
-    }
-    let launch = has(daemon::launch::LAUNCH_FLAG);
-    if !launch && !has(daemon::FLAG) {
-        return false;
-    }
-    let home = args.iter().position(|arg| arg == daemon::HOME_FLAG).and_then(|at| args.get(at + 1)).map(PathBuf::from);
-    let Some(home) = home.filter(|home| home.is_absolute()) else { return true };
-    let result = if launch { daemon::launch::relay(&home) } else { run_daemon(home.clone()) };
-    if let Err(error) = result {
-        // Nobody reads this process's output.
-        let _ = std::fs::write(home.join("daemon-error.txt"), error);
-    }
-    true
-}
-
-fn run_daemon(home: PathBuf) -> Result<(), String> {
-    use std::time::Duration;
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    // The folder of an installed copy is named after the build that it was copied from.
-    let build = exe.parent().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    #[cfg(debug_assertions)]
-    if let Ok(idle) = std::env::var("CE_WIKI_DAEMON_FAKE") {
-        let idle_daemon = Duration::from_millis(idle.parse().unwrap_or(60_000));
-        let limits = daemon::server::Limits { idle_agent: Duration::from_secs(60), idle_daemon };
-        return daemon::server::serve(home, build, Arc::new(daemon::fake::FakeHost), limits);
-    }
-    let limits = daemon::server::Limits { idle_agent: Duration::from_secs(15 * 60), idle_daemon: Duration::from_secs(60) };
-    let host = Arc::new(agents::host::AppHost::new(&home));
-    daemon::server::serve(home, build, host, limits)
-}
-
-/// Library tests copy this harness to host `--daemon` and the rewritten MCP helpers.
-/// The harness has no `main`, so those flags are handled before tests start.
-mod test_daemon_boot {
-    #[used]
-    #[unsafe(link_section = ".CRT$XCU")]
-    static BOOT: unsafe extern "C" fn() = boot;
-
-    unsafe extern "C" fn boot() {
-        if crate::headless() {
-            std::process::exit(0);
-        }
-    }
 }
 
 mod windows;
@@ -240,41 +156,6 @@ fn reveal_main(window: &tauri::Window) -> tauri::Result<()> {
     let _ = window.unminimize();
     let _ = window.set_focus();
     Ok(())
-}
-
-#[tauri::command]
-async fn list_agent_models(refresh: bool) -> Result<Vec<agent_models::AgentModelGroup>, String> {
-    agent_models::list_agent_models(refresh).await
-}
-
-#[tauri::command]
-async fn agent_advertised_models(
-    app: tauri::AppHandle,
-) -> Result<Vec<agents::SessionModelCatalog>, String> {
-    blocking(move || load_advertised_models(&app)).await
-}
-
-fn load_advertised_models(app: &tauri::AppHandle) -> Result<Vec<agents::SessionModelCatalog>, String> {
-    let mut names: Vec<String> = agents::BUILTIN_AGENTS
-        .iter()
-        .map(|name| (*name).to_string())
-        .collect();
-    if let Ok(settings) = crate::app_settings::app_settings(app) {
-        for agent in settings.agents.custom_agents {
-            let name = agent.name.trim();
-            if !name.is_empty() && !names.iter().any(|item| item.eq_ignore_ascii_case(name)) {
-                names.push(name.to_string());
-            }
-        }
-    }
-    Ok(agents::advertised_session_models(&names))
-}
-
-#[tauri::command]
-async fn probe_agent_models(agent: String) -> Result<agents::SessionModelCatalog, String> {
-    tauri::async_runtime::spawn_blocking(move || agents::probe_agent_models(&agent))
-        .await
-        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -533,84 +414,10 @@ async fn unwatch_project(window: tauri::Webview, project: String) -> Result<(), 
 }
 
 #[tauri::command]
-async fn agent_sessions(
-    app: tauri::AppHandle,
-    project: String,
-    agent: String,
-    include_closed: Option<bool>,
-    index_history: Option<bool>,
-) -> Result<Vec<agents::AgentSession>, String> {
-    blocking(move || {
-        // A settings read failure still lists, so a broken file does not hide chats.
-        if let Ok(settings) = app_settings::app_settings(&app) {
-            if !app_settings::agent_enabled(&settings.agents, &agent) {
-                return Ok(Vec::new());
-            }
-        }
-        let sessions = agents::sessions_with_closed(&project, &agent, include_closed.unwrap_or(false))?;
-        if index_history == Some(true) && let Some(root) = agents::page_root(&app) {
-            agents::history::schedule(&app,root,&project,&agent,&sessions);
-        }
-        Ok(sessions)
-    })
-    .await
-}
-
-#[tauri::command]
-async fn agent_session_ensure(
-    app: tauri::AppHandle,
-    project: String,
-    agent: String,
-    name: String,
-    simple: Option<bool>,
-) -> Result<agents::AgentSession, String> {
-    blocking(move || {
-        let chat = agents::backend::Chat { project: &project, agent: &agent, session: &name };
-        agents::backend::pick(&app, &chat)?.start(&app, &chat, simple.unwrap_or_default())
-    }).await
-}
-
-#[tauri::command]
-async fn agent_session_summary(
-    project: String,
-    agent: String,
-    name: String,
-    record_id: String,
-    summary: String,
-) -> Result<(), String> {
-    blocking(move || agents::set_request_summary(&project, &agent, &name, &record_id, &summary))
-        .await
-}
-
-#[tauri::command]
-async fn agent_session_history(
-    app: tauri::AppHandle,
-    project: String,
-    agent: String,
-    name: String,
-    limit: u32,
-    record_id: Option<String>,
-    paged: Option<bool>,
-    cursor: Option<serde_json::Value>,
-    known: Option<String>,
-) -> Result<serde_json::Value, String> {
-    blocking(move || {
-        if agent == "codex" && let Some(id) = record_id.as_deref().filter(|v|!v.is_empty())
-            && let Some(page) = agents::native::history(&app,&project,&name,id,cursor.as_ref(),(paged!=Some(true)).then_some(limit))? {
-            return Ok(page);
-        }
-        if paged == Some(true) && let Some(id) = record_id.as_deref() {
-            return agents::history::page(&app,&project,&agent,&name,id,cursor.as_ref(),known.as_deref());
-        }
-        agents::session_history(&project,&agent,&name,limit,record_id.as_deref(),known.as_deref())
-    }).await
-}
-
-#[tauri::command]
 async fn agent_path_blocked(project: String, path: String, restricted: Option<bool>) -> Result<Option<String>, String> {
     blocking(move || {
         let check = |root: &Path, relative: &str| {
-            if restricted == Some(true) && !agents::protection::readable_tree(root, &root.join(relative)) {
+            if restricted == Some(true) && !protection::readable_tree(root, &root.join(relative)) {
                 return Some("Blocked an attachment with protected or unverifiable paths. Select individual project files.".into());
             }
             agent_ignore::block_reason(root, relative)
@@ -631,87 +438,8 @@ async fn save_agent_media(
     name: String,
     mime: String,
     data_base64: String,
-) -> Result<agents::AgentAttachment, String> {
-    blocking(move || agents::save_media(&name, &mime, &data_base64)).await
-}
-
-#[tauri::command]
-async fn agent_prompt(
-    window: tauri::Webview,
-    app: tauri::AppHandle,
-    mut request: agents::PromptRequest,
-) -> Result<agents::TurnResult, String> {
-    let stop = agents::prompt_stop::Guard::register(&request)?;
-    let _turn = windows::Turn::new(window.label(), &request.turn_id);
-    blocking(move || stop.run(|| {
-        let (project, agent, name) = (request.project.clone(), request.agent.clone(), request.session.clone());
-        request.resolve_checkout()?;
-        let active = agents::backend::enter(&app, &request)?;
-        let chat = agents::backend::Chat { project: &project, agent: &agent, session: &name };
-        let backend = agents::backend::pick(&app, &chat)?;
-        if !backend.owns(request.record_id.as_deref()) {
-            // The empty chat this turn was meant for was replaced before the prompt started.
-            request.record_id = Some(backend.start(&app, &chat, request.simple_turn())?.record_id);
-        }
-        active.report_tag_error(&request.turn_id, backend.runtime());
-        let result = backend.send(&app, request)?;
-        agents::history::completed(&app, project, agent, name, &result);
-        Ok(result)
-    })).await
-}
-
-#[tauri::command]
-async fn agent_cancel(
-    app: tauri::AppHandle,
-    project: String,
-    agent: String,
-    session: String,
-    turn_id: Option<String>,
-    cooperative_only: Option<bool>,
-) -> Result<(), String> {
-    blocking(move || {
-        let chat = agents::backend::Chat { project: &project, agent: &agent, session: &session };
-        agents::backend::of(&chat).cancel(&app, &chat, turn_id.as_deref(), cooperative_only.unwrap_or_default())
-    }).await
-}
-
-#[tauri::command]
-fn agent_question_respond(window: tauri::Webview, request_id: String, answers: Vec<agent_questions::QuestionAnswer>, cancelled: bool, note: Option<String>) -> Result<(), String> {
-    agent_questions::verify_owner(window.label(), &request_id)?;
-    agent_questions::agent_question_respond(request_id, answers, cancelled, note)
-}
-
-#[tauri::command]
-async fn agent_permission_respond(window: tauri::Webview, turn_id: Option<String>, request_id: String, allow: bool, decision: Option<String>) -> Result<(), String> {
-    if let Some(id) = &turn_id { windows::verify_turn(window.label(), id)?; }
-    // The daemon confirms each answer, so this must not hold the window's thread.
-    blocking(move || agents::respond_permission(turn_id.as_deref(), &request_id, allow, decision)).await
-}
-
-#[tauri::command]
-async fn agent_running_turns() -> Result<Vec<agents::remote::RunningTurn>, String> {
-    blocking(|| Ok(agents::remote::running_turns())).await
-}
-
-#[tauri::command]
-async fn agent_join(window: tauri::Webview, app: tauri::AppHandle, turn_id: String) -> Result<agents::TurnResult, String> {
-    windows::verify_turn(window.label(), &turn_id)?;
-    let id = turn_id.clone();
-    let request = blocking(move || {
-        agents::remote::take_over(&id);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while windows::shows_turn(&id) && std::time::Instant::now() < end {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        agents::remote::request_of(&id).ok_or_else(|| "That turn has ended. Reopen the chat to see its reply.".into())
-    }).await?;
-    let stop = agents::prompt_stop::Guard::register(&request)?;
-    let _turn = windows::Turn::new(window.label(), &turn_id);
-    blocking(move || stop.run(|| {
-        let result = agents::remote::join(&app, &turn_id)?;
-        agents::history::completed(&app, request.project, request.agent, request.session, &result);
-        Ok(result)
-    })).await
+) -> Result<media::AgentAttachment, String> {
+    blocking(move || media::save_media(&name, &mime, &data_base64)).await
 }
 
 #[tauri::command]
@@ -835,8 +563,6 @@ pub fn run() {
             if let Err(error) = dev_feedback::start(app.handle().clone()) {
                 eprintln!("ce-wiki debug feedback unavailable: {error}");
             }
-            agent_questions::install(app.handle());
-            agents::install_emitter(app.handle().clone());
             let _ = app_settings::app_settings(app.handle());
             if let Some(window) = app.get_webview_window("main") {
                 windows::configure(&window)?;
@@ -847,6 +573,7 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let label = window.label().to_owned();
                 cli::take(&label);
+                vault::chat::close(&label);
                 let _ = window.emit("writer-changed", ());
                 let last = windows::is_wiki(&label) && !window.app_handle().windows().keys()
                     .any(|other| other != &label && windows::is_wiki(other));
@@ -870,9 +597,14 @@ pub fn run() {
             standalone_document,
             take_cli_open,
             windows::new_window,
-            list_agent_models,
-            agent_advertised_models,
-            probe_agent_models,
+            gateway::gateway_status,
+            gateway::gateway_key_save,
+            gateway::gateway_key_clear,
+            gateway::gateway_models,
+            vault::chat::gateway_chats,
+            vault::chat::gateway_history,
+            vault::chat::gateway_send,
+            vault::chat::gateway_control,
             vault_index_update,
             vault_search,
             vault_run_begin,
@@ -905,18 +637,8 @@ pub fn run() {
             indexed_files,
             watch_project,
             unwatch_project,
-            agent_sessions,
-            agent_session_ensure,
-            agent_session_summary,
-            agent_session_history,
             agent_path_blocked,
             save_agent_media,
-            agent_prompt,
-            agent_permission_respond,
-            agent_running_turns,
-            agent_join,
-            agent_question_respond,
-            agent_cancel,
             browser::browser_open,
             browser::browser_reload,
             browser::browser_close,
@@ -927,12 +649,8 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
-                agent_cli::shutdown_catalog();
-                agents::remote::shutdown(app_settings::keep_agents_running(_app));
                 #[cfg(debug_assertions)]
                 dev_feedback::clear_endpoint();
-                agent_questions::shutdown();
-                agents::stop_all();
             }
         });
 }

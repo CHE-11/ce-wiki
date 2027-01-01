@@ -17,7 +17,13 @@ export type PathPoint = {
   y: number;
 };
 
-type PathDrag = PathHover & PathPoint & { composerId: string | null; composerKind: "agent" | "aichat" | null };
+type PathDrag = PathHover & PathPoint & {
+  composerId: string | null;
+  composerKind: "agent" | "aichat" | null;
+  note?: HTMLElement;
+};
+
+export type NoteFileDrop = { paths: string[]; x: number; y: number };
 
 type AgentDragItem = { project: string; path: string; folder: boolean };
 
@@ -121,6 +127,10 @@ function samePoint(left: PathPoint | null, right: PathPoint | null) {
 }
 
 function publish(next: PathDrag | null) {
+  if (drag?.note !== next?.note) {
+    drag?.note?.removeAttribute("data-file-over");
+    next?.note?.setAttribute("data-file-over", "");
+  }
   drag = next;
   const hover = next
     ? { sourcePanelId: next.sourcePanelId, relativePath: next.relativePath, hoverPanelId: next.hoverPanelId, explorerFolder: next.explorerFolder }
@@ -148,7 +158,7 @@ function folderInPanel(panel: HTMLElement, el: Element) {
   return row.dataset.explorerFolder === "true" ? path : dirName(path);
 }
 
-function placeAt(x: number, y: number): Pick<PathDrag, "composerId" | "composerKind" | "hoverPanelId" | "explorerFolder"> {
+function placeAt(x: number, y: number): Pick<PathDrag, "composerId" | "composerKind" | "hoverPanelId" | "explorerFolder" | "note"> {
   const empty = { composerId: null, composerKind: null, hoverPanelId: null, explorerFolder: null };
   const el = document.elementFromPoint(x, y);
   if (!(el instanceof Element) || !gesture) return empty;
@@ -157,6 +167,8 @@ function placeAt(x: number, y: number): Pick<PathDrag, "composerId" | "composerK
   if (chat?.id) return { composerId: chat.id, composerKind: "aichat", hoverPanelId: null, explorerFolder: null };
   const composer = el.closest<HTMLElement>("[data-agent-composer]");
   if (composer?.id) return { composerId: composer.id, composerKind: "agent", hoverPanelId: null, explorerFolder: null };
+  const note = el.closest<HTMLElement>("[data-note-drop]");
+  if (note && (!gesture.folder || gesture.agentItems?.some(item => !item.folder))) return { ...empty, note };
   const panel = el.closest<HTMLElement>("[data-explorer-panel]");
   if (!gesture.onMove || !panel || panel.dataset.explorerProject !== gesture.explorerKey) return empty;
   const hoverPanelId = panel.dataset.explorerPanel;
@@ -181,6 +193,13 @@ function endGesture(commit: boolean) {
     swallowClick = false;
   }, 0);
   if (!commit || !snapshot) return;
+  if (snapshot.note) {
+    const paths = (current.agentItems ?? [current]).filter(item => !item.folder).map(item => item.path);
+    snapshot.note.dispatchEvent(new CustomEvent<NoteFileDrop>("ce-wiki-drop-files", {
+      detail: { paths, x: snapshot.x, y: snapshot.y },
+    }));
+    return;
+  }
   if (snapshot.composerId) {
     document.getElementById(snapshot.composerId)?.dispatchEvent(
       new CustomEvent("ce-wiki-attach-path", {
@@ -222,6 +241,7 @@ function onMove(event: PointerEvent) {
 
 function onUp(event: PointerEvent) {
   if (!gesture || event.pointerId !== gesture.pointerId) return;
+  if (gesture.moved && event.type === "pointerup") onMove(event);
   endGesture(event.type !== "pointercancel");
 }
 

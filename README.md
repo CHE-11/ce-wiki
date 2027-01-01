@@ -2,7 +2,7 @@
 
 ce-wiki turns a folder on your Windows PC into a personal wiki. Connect Markdown notes with `[[wiki links]]`, search across them, and open PDFs, images, and videos in neighboring tabs. Your files stay where they are.
 
-The optional **Agent** panel lets you ask questions about your notes, give an AI agent permission to edit them, and review what changed.
+The optional **Chat** panel uses Vercel AI Gateway to answer questions about your notes. You can approve changes, review them and undo them.
 
 ## Project goals
 
@@ -29,13 +29,14 @@ A **vault** is a folder on your computer. Choose **Open vault** to use an existi
 
 ce-wiki treats `.md`, `.markdown`, and `.mdx` files as notes. You can also edit other text files and preview PDFs and supported image and video formats.
 
-### Use the Agent panel
+### Use Chat with Vercel AI Gateway
 
-Install and sign in to your provider's command-line tool separately. The default provider is Codex.
+1. Open **Chat** and enter your Vercel AI Gateway API key. Choose **Save key**, then **Choose model**. Pick a model that supports tool calls. Use **Manage key** to replace or remove your key. ce-wiki uses its own entry in Windows Credential Manager or macOS Keychain.
+2. Choose **Read** for questions or **Edit** for changes. Search runs on your device. Messages, included note context, attachments, applicable vault rules, skill prompts and tool results are sent through Gateway to the model provider. Review the context chips before sending.
+3. Review each proposed change. **Allow this turn** covers creating and updating Markdown notes for this message. Renaming a note or moving it to trash always needs individual approval. The tools can only change existing notes they have read in full, up to 800 lines and about 60 KB.
+4. Use **Diff** and **Undo all** on a change receipt to review or revert it. Undo skips notes that have changed since the recorded edit.
 
-1. Open **Agent** and choose a provider and model. Choose **Read** to ask questions without allowing edits. **Edit** is selected by default and allows changes to notes in the vault.
-2. Check the current note, selected text, tags, and attachments before sending. Remove any context you don't want to include with the message. **Search runs locally, but the agent sends passages it reads to the selected provider.**
-3. After an edit, choose **Diff** to review each changed note. **Undo all** reverts the recorded changes from that run. It skips notes you saved during the run or that changed afterward. Files too large to record can't be restored this way.
+Older local chats appear as read-only **History** entries in the chat list. Choose **New Gateway chat** to start a separate conversation. No local provider CLI is required.
 
 ### Recover notes and back up a vault
 
@@ -43,7 +44,7 @@ By default, ce-wiki keeps up to 20 earlier versions per note. Open a note and ch
 
 Back up the entire vault, including `.ce-ade-vault/`. This folder holds vault settings, workspace layout, agent rules and skills, custom components, recovery snapshots, and the default trash folder. Avoid editing the same vault in two apps at once.
 
-ce-wiki keeps its preferences and agent sessions separate from ce-ade. The default Windows settings file is `%LOCALAPPDATA%\ce-wiki\config\ce-wiki.json`. Development builds use `%LOCALAPPDATA%\ce-wiki-dev\config\ce-wiki.json`.
+ce-wiki keeps its preferences and chat history separate from ce-ade. The default Windows settings file is `%LOCALAPPDATA%\ce-wiki\config\ce-wiki.json`. Development builds use `%LOCALAPPDATA%\ce-wiki-dev\config\ce-wiki.json`.
 
 ## Development
 
@@ -56,7 +57,7 @@ pnpm install
 pnpm tauri dev
 ~~~
 
-`pnpm tauri dev` starts Vite on port 1435 and opens the desktop app. Running `pnpm dev` alone gives you a browser preview of the welcome screen. Opening local folders, watching files, and using the Agent panel require the desktop app.
+`pnpm tauri dev` starts Vite on port 1435 and opens the desktop app. Running `pnpm dev` alone gives you a browser preview of the welcome screen. Opening local folders, watching files, and using the Chat panel require the desktop app.
 
 ### Verify changes
 

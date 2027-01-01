@@ -1,5 +1,5 @@
 import { VaultFiles } from "./VaultFiles";
-import { useContext, useEffect, type RefObject } from "react";
+import { useCallback, useContext, useLayoutEffect, useState, type RefObject } from "react";
 import { scaledPx, useZoomLevel } from "@/lib/zoom";
 import { findHeading } from "@/lib/markdown-links";
 import { OpenWikiLink } from "./LinkDialog";
@@ -11,7 +11,6 @@ import { wikiFonts } from "./settings";
 import { LivePreview } from "./LivePreview";
 import { NoteMarkdown } from "./NoteMarkdown";
 import { MarkdownFolds } from "../Editor/MarkdownSection";
-import { useState } from "react";
 
 type Props = {
   root: RefObject<HTMLDivElement | null>;
@@ -35,6 +34,13 @@ type Props = {
 
 export function NotePreview({ root, id, paneId, path, text, notes, fontSize, live, heading, settings, onChange, onOpenPath, onCreateNote, onError, onHoverNote, onHoverTag, onInsertTemplate }: Props) {
   const [folded, setFolded] = useState<ReadonlySet<number>>(() => new Set());
+  const toggleFold = useCallback((line: number) => {
+    setFolded(current => {
+      const next = new Set(current);
+      if (!next.delete(line)) next.add(line);
+      return next;
+    });
+  }, []);
   const relative = notes.find(note => projectKey(note.absolute) === projectKey(path))?.path ?? slashPath(path);
   const files = useContext(VaultFiles);
   const openExternalLink = useContext(OpenWikiLink);
@@ -80,7 +86,8 @@ export function NotePreview({ root, id, paneId, path, text, notes, fontSize, liv
     onChange?.(toggleTaskLine(text, line));
   }
 
-  useEffect(() => {
+  // Follow a heading when navigating, without jumping back to it on every edit.
+  useLayoutEffect(() => {
     if (!heading || !root.current) return;
     const headings = Array.from(root.current.querySelectorAll<HTMLElement>(":is(h1,h2,h3,h4,h5,h6):not([data-toc-title])"));
     findHeading(headings, heading)?.scrollIntoView({ block: "start" });
@@ -88,7 +95,7 @@ export function NotePreview({ root, id, paneId, path, text, notes, fontSize, liv
       const block = Array.from(root.current.querySelectorAll<HTMLElement>("[data-md-start]")).find(node => node.textContent?.includes(heading));
       block?.scrollIntoView({ block: "start" });
     }
-  }, [heading, text]);
+  }, [heading, path, Boolean(text)]);
 
   const zoom = useZoomLevel();
   const noteStyle = {
@@ -97,17 +104,17 @@ export function NotePreview({ root, id, paneId, path, text, notes, fontSize, liv
   };
   if (live && onChange) {
     return (
-      <div id={id} ref={root} className="flex min-h-0 flex-1 flex-col leading-normal" style={noteStyle}>
+      <div id={id} ref={root} className="min-h-0 flex-1 overflow-auto leading-normal" style={noteStyle}>
         <LivePreview
           id={id + "-live"}
           paneId={paneId}
           path={path}
           text={text}
           notes={notes}
-          heading={heading}
           showFrontmatter={settings.showFrontmatter}
           showUnresolvedLinks={settings.showUnresolvedLinks}
-          foldHeadings={settings.foldHeadings}
+          folded={settings.foldHeadings ? folded : undefined}
+          onToggleFold={toggleFold}
           hoverPreview={settings.hoverPreview}
           onChange={onChange}
           onOpenUrl={openHref}
@@ -123,11 +130,7 @@ export function NotePreview({ root, id, paneId, path, text, notes, fontSize, liv
 
   return (
     <div id={id} ref={root} className="min-h-0 flex-1 overflow-auto px-6 py-4 leading-normal outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sky-500" style={noteStyle}>
-      <MarkdownFolds.Provider value={settings.foldHeadings ? { id, folded, toggle: line => setFolded(current => {
-        const next = new Set(current);
-        if (!next.delete(line)) next.add(line);
-        return next;
-      }), offset: 0, continues: false } : null}>
+      <MarkdownFolds.Provider value={settings.foldHeadings ? { id, folded, toggle: toggleFold, offset: 0, continues: false } : null}>
         <NoteMarkdown
           id={id + "-read"}
           path={path}

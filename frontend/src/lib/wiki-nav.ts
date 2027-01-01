@@ -42,6 +42,19 @@ export function moveNav(nav: WikiNav, delta: number) {
   return { nav: { ...nav, index }, entry: nav.stack[index] };
 }
 
+export function bindWikiTabScroll(strip: HTMLElement | null) {
+  if (!strip) return;
+  const wheel = (event: WheelEvent) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || strip.scrollWidth <= strip.clientWidth) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
+    event.preventDefault();
+    strip.scrollLeft += event.deltaY * unit;
+  };
+  strip.addEventListener("wheel", wheel, { passive: false });
+  return () => strip.removeEventListener("wheel", wheel);
+}
+
 // A nested view such as the graph owns navigation before the editor's capture handler.
 const mouseNavRoots = new WeakSet<EventTarget>();
 

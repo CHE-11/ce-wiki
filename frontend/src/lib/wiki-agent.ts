@@ -1,5 +1,4 @@
 import { relativeTo } from "./paths";
-import { transcriptPrompt } from "./transcript-prompt";
 import { CITATION_RULES } from "./wiki-context";
 import { VAULT_AGENT_SESSION } from "./wiki-vault";
 
@@ -23,7 +22,7 @@ export type WikiChatItem =
   | { kind: "user"; id: string; text: string }
   | { kind: "message"; id: string; text: string }
   | { kind: "thought"; id: string; text: string }
-  | { kind: "tool"; id: string; title: string; status: string }
+  | { kind: "tool"; id: string; title: string; status: string; detail?: string }
   | { kind: "error"; id: string; text: string }
   /** The notes one turn changed, with undo. */
   | { kind: "receipt"; id: string; runId: string };
@@ -73,14 +72,14 @@ export function writingDirective(input: { root: string; context?: string; files:
   const files = input.files.map(path => relativeTo(input.root, path) ?? path).filter(Boolean);
   const lines = [
     "You are the vault assistant. Help the user write, read, and learn.",
-    "Edit Markdown notes in this vault when the user asks for a change. Read a file again before you change it.",
+    "Use the available Markdown note tools. Read a file again before you change it.",
     "Keep wiki links, tags, headings, and frontmatter unless the change requires otherwise.",
-    "Do not run builds, installs, or coding refactors unless the user asks.",
+    "You have no shell or general filesystem access.",
     CITATION_RULES,
     `Vault: ${input.root}`,
   ];
   if (files.length) {
-    lines.push("Use vault-relative paths to access attached files and folders. A trailing slash marks a folder. Use regular file tools for non-Markdown files.");
+    lines.push("Use vault-relative paths to access attached files and folders. A trailing slash marks a folder.");
     lines.push(`Attached files:\n${files.map(path => `- ${path}`).join("\n")}`);
   }
   // A note that quotes the end marker must not close the hidden part of the prompt early.
@@ -108,77 +107,10 @@ export function wikiRulePaths(root: string, notePath: string | null, files: read
   return [...paths];
 }
 
-function contentText(content: unknown): string {
-  if (!content) return "";
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) return content.map(contentText).join("");
-  if (typeof content === "object" && "text" in content && typeof (content as { text?: unknown }).text === "string") {
-    return (content as { text: string }).text;
+export function appendReply(items: WikiChatItem[], id: string, text: string): WikiChatItem[] {
+  const last = items.at(-1);
+  if (last?.kind === "message" && last.id === id) {
+    return [...items.slice(0, -1), { ...last, text: last.text + text }];
   }
-  return "";
-}
-
-export function applyWikiEvent(items: WikiChatItem[], event: { turnId: string; message?: { method?: string; params?: { update?: Record<string, unknown> } } }): WikiChatItem[] {
-  const update = event.message?.params?.update;
-  if (!update || typeof update !== "object") return items;
-  const kind = update.sessionUpdate;
-  if (kind === "agent_message" || kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
-    const text = contentText(update.content);
-    if (!text) return items;
-    const itemKind = kind === "agent_thought_chunk" ? "thought" : "message";
-    const last = items[items.length - 1];
-    if (last && last.kind === itemKind) {
-      const next = items.slice();
-      next[next.length - 1] = { ...last, text: kind === "agent_message" ? text : last.text + text };
-      return next;
-    }
-    return [...items, { kind: itemKind, id: itemKind + "-" + items.length, text }];
-  }
-  if (kind === "tool_call" || kind === "tool_call_update") {
-    const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
-    if (!id) return items;
-    const title = typeof update.title === "string" ? update.title : "Tool call";
-    const status = typeof update.status === "string" ? update.status : "pending";
-    const index = items.findIndex(item => item.kind === "tool" && item.id === id);
-    if (index >= 0) {
-      const previous = items[index];
-      if (previous.kind !== "tool") return items;
-      const next = items.slice();
-      next[index] = { kind: "tool", id, title: typeof update.title === "string" ? update.title : previous.title, status: typeof update.status === "string" ? update.status : previous.status };
-      return next;
-    }
-    return [...items, { kind: "tool", id, title, status }];
-  }
-  if (kind === "ce_wiki_blocked" && typeof update.reason === "string") {
-    return [...items, { kind: "error", id: "blocked-" + items.length, text: update.reason }];
-  }
-  return items;
-}
-
-/** History can already hold part of a running turn. Joining replays all of it, so only its question stays. */
-export function beforeWikiTurn(items: WikiChatItem[], prompt: string, turnId: string): WikiChatItem[] {
-  const text = transcriptPrompt(prompt).text.trim() || prompt.trim();
-  const last = items.map(item => item.kind).lastIndexOf("user");
-  const saved = last >= 0 && (items[last] as { text: string }).text === text ? items.slice(0, last) : items;
-  return [...saved, { kind: "user", id: "user-" + turnId, text }];
-}
-
-export function historyChatItems(raw: unknown): WikiChatItem[] {
-  const entries = raw && typeof raw === "object" && Array.isArray((raw as { entries?: unknown }).entries) ? (raw as { entries: unknown[] }).entries : [];
-  const items: WikiChatItem[] = [];
-  for (const entry of entries) {
-    if (!entry || typeof entry !== "object") continue;
-    const record = entry as Record<string, unknown>;
-    const kind = typeof record.kind === "string" ? record.kind : "";
-    const text = typeof record.text === "string" ? record.text : "";
-    const id = typeof record.id === "string" && record.id ? record.id : kind + "-" + items.length;
-    if (kind === "user" && text.trim()) {
-      const shown = transcriptPrompt(text).text.trim() || text.trim();
-      items.push({ kind: "user", id, text: shown });
-    }
-    else if (kind === "thought" && text.trim()) items.push({ kind: "thought", id, text: text.trim() });
-    else if ((kind === "message" || kind === "assistant") && text.trim()) items.push({ kind: "message", id, text: text.trim() });
-    else if (kind === "tool") items.push({ kind: "tool", id, title: typeof record.title === "string" && record.title ? record.title : "Tool call", status: typeof record.status === "string" ? record.status : "completed" });
-  }
-  return items;
+  return [...items, { kind: "message", id, text }];
 }

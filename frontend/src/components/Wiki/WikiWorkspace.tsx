@@ -55,7 +55,7 @@ import {
   readVaultText,
   restoreTrashNote,
   rewriteVaultTag,
-  saveAttachmentFile,
+  prepareAttachments,
   saveSavedQueries,
   saveVaultSettings,
   saveVaultWorkspace,
@@ -226,7 +226,8 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
   const [sidebar, setSidebar] = useState(DEFAULT_VAULT_WORKSPACE.sidebar);
   const [rightPanelWidth, setRightPanelWidth] = useState(DEFAULT_VAULT_WORKSPACE.rightPanelWidth);
   const [rails, setRails] = useState<WikiRailState>(defaultRails);
-  const [chatAgent, setChatAgent] = useState(DEFAULT_VAULT_WORKSPACE.chatAgent);
+  const [folderReveal, setFolderReveal] = useState<{ path: string; nonce: number; expand: true } | null>(null);
+  const previousProvider = useRef(DEFAULT_VAULT_WORKSPACE.chatAgent);
   const [chatModel, setChatModel] = useState(DEFAULT_VAULT_WORKSPACE.chatModel);
   const [chatSession, setChatSession] = useState(DEFAULT_VAULT_WORKSPACE.chatSession);
   const [chatAsk, setChatAsk] = useState<WikiAsk | null>(null);
@@ -277,6 +278,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
   const flushLayout = useRef<(() => void) | null>(null);
   const autoSaveTimers = useRef(new Map<string, number>());
   const queuedSaves = useRef(new Set<string>());
+  const pendingAttachments = useRef(new Set<string>());
   const opened = useRef(0);
   const fileChange = useRef({ running: false, revision: 0 });
   const skipNav = useRef(false);
@@ -293,7 +295,11 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
     docs,
     hidden: () => [settingsRef.current.trashFolder],
     onError: setError,
-    onChanged: paths => void refreshOpenFromDisk(paths),
+    onChanged: paths => {
+      if (paths) for (const path of paths) pendingAttachments.current.delete(slashPath(path));
+      else pendingAttachments.current.clear();
+      void refreshOpenFromDisk(paths);
+    },
   });
 
   const currentPane = paneById(layout, focusedPane);
@@ -314,7 +320,14 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
   }), [docs, explorerRoot]);
 
   const trashShowing = (rails.left.open && rails.left.active === "trash") || (rails.right.open && rails.right.active === "trash");
+  const filesShowing = (rails.left.open && rails.left.active === "files") || (rails.right.open && rails.right.active === "files");
   const chatShowing = (rails.left.open && rails.left.active === "chat") || (rails.right.open && rails.right.active === "chat");
+
+  useEffect(() => {
+    if (!filesShowing) setFolderReveal(null);
+  }, [filesShowing]);
+
+  useEffect(() => setFolderReveal(null), [root, currentPath]);
 
   useEffect(() => {
     if (!devFeedbackEnabled || !desktop || !visible) return;
@@ -433,7 +446,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
           centerCount: vault.workspace.rightCenterCount,
         },
       });
-      setChatAgent(vault.workspace.chatAgent);
+      previousProvider.current = vault.workspace.chatAgent;
       setChatModel(vault.workspace.chatModel);
       setChatSession(vault.workspace.chatSession);
       setChatAsk(null);
@@ -496,7 +509,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         views,
         chatOpen: chatShowing,
         chatWidth: rightPanelWidth,
-        chatAgent,
+        chatAgent: previousProvider.current,
         chatModel,
         chatSession,
       };
@@ -512,7 +525,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       flushLayout.current = null;
       window.clearTimeout(timer);
     };
-  }, [vaultOpened, root, sidebar, rightPanelWidth, rails, focusedPane, layout, views, chatShowing, chatAgent, chatModel, chatSession]);
+  }, [vaultOpened, root, sidebar, rightPanelWidth, rails, focusedPane, layout, views, chatShowing, chatModel, chatSession]);
 
   useEffect(() => {
     if (!active || !root || !trashShowing) return;
@@ -952,27 +965,42 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
     setHover(tagHover(tag, notesRef.current, x, y));
   }
 
-  async function pasteFiles(paneId: string, doc: NoteDocument, files: File[]) {
+  async function attachFiles(paneId: string, doc: NoteDocument, files: File[] | string[], dropOffset?: number) {
     if (!root || !files.length) return;
     const vault = settingsWrites.current;
     const folder = settingsRef.current.attachmentFolder;
-    const editor = wikiEditor(paneId, doc.path);
-    const caret = editor?.caret() ?? null;
+    const editor = dropOffset === undefined ? wikiEditor(paneId, doc.path) : null;
+    const caret = dropOffset ?? editor?.caret() ?? null;
     const range = editor?.selection() ?? (caret === null ? null : { start: caret, end: caret });
-    const paths: string[] = [];
+    const currentDoc = () => vaultReady.current && vault === settingsWrites.current
+      ? docsRef.current.find(item => item.path === doc.path) : undefined;
     try {
-      for (const file of files) paths.push(await saveAttachmentFile(root, folder, file));
+      const { paths, errors } = await prepareAttachments(root, folder, files, () => !!currentDoc());
+      // The project watcher publishes new paths asynchronously. Make references
+      // resolvable as soon as they appear, including in a newly created folder.
+      const newNotes = paths.filter(path => isVaultNote(path) && !notesRef.current.some(note => note.path === path));
+      if (newNotes.length && currentDoc()) await refresh(newNotes);
+      const latest = currentDoc();
+      if (!latest) return;
+      if (errors.length) setError(errors.join("\n"));
+      if (!paths.length) return;
+      const attachments = otherVaultFiles(paths, settingsRef.current.trashFolder).filter(path => !vaultFiles.paths.includes(path));
+      if (attachments.length) {
+        for (const path of attachments) pendingAttachments.current.add(path);
+        setExtraFiles(previous => {
+          const known = previous?.root === root ? previous.paths : [];
+          return { root, paths: [...new Set([...known, ...attachments])] };
+        });
+      }
+      // An asynchronous copy must never replace text typed during the transfer.
+      const insert = attachmentInsertion(latest.draft, latest.draft === doc.draft ? range : null, paths,
+        dropOffset === undefined ? "paste" : "drop");
+      const surface = wikiEditor(paneId, doc.path);
+      if (surface) surface.replaceRange(insert, insert.text);
+      else update(doc.path, { draft: latest.draft.slice(0, insert.start) + insert.text + latest.draft.slice(insert.end) });
     } catch (caught) {
       if (vault === settingsWrites.current) setError(String(caught));
     }
-    if (!paths.length || vault !== settingsWrites.current) return;
-    const latest = docsRef.current.find(item => item.path === doc.path);
-    if (!latest) return;
-    // A slow copy must never replace text typed since the paste started.
-    const insert = attachmentInsertion(latest.draft, latest.draft === doc.draft ? range : null, paths);
-    const surface = wikiEditor(paneId, doc.path);
-    if (surface) surface.replaceRange(insert, insert.text);
-    else update(doc.path, { draft: latest.draft.slice(0, insert.start) + insert.text + latest.draft.slice(insert.end) });
   }
 
   function askVault(question: string) {
@@ -1305,12 +1333,17 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
   const [extraFiles, setExtraFiles] = useState<{ root: string; paths: string[] } | null>(null);
   useEffect(() => {
     if (!visible || !root || !vaultOpened) {
+      pendingAttachments.current.clear();
       setExtraFiles(null);
       return;
     }
     let current = true;
     void indexedFiles(root).then(paths => {
-      if (current) setExtraFiles({ root, paths: otherVaultFiles(paths, settings.trashFolder) });
+      if (!current) return;
+      // A note refresh can finish before the same drop's attachments reach the file index.
+      const pending = pendingAttachments.current;
+      for (const path of pending) if (paths.includes(path)) pending.delete(path);
+      setExtraFiles({ root, paths: otherVaultFiles(pending.size ? [...paths, ...pending] : paths, settings.trashFolder) });
     }).catch(reason => {
       if (!current) return;
       setExtraFiles({ root, paths: [] });
@@ -1355,7 +1388,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       { id: "show-orphans", label: "Show orphan notes", group: "Commands", run: () => openPanelView("orphans") },
       { id: "show-trash", label: "Open trash", group: "Commands", run: () => openPanelView("trash") },
       { id: "show-recovery", label: "Open file recovery", group: "Commands", run: () => openPanelView("recovery") },
-      { id: "show-agent", label: "Open agent", group: "Commands", run: () => openPanelView("chat") },
+      { id: "show-agent", label: "Open chat", group: "Commands", run: () => openPanelView("chat") },
       { id: "show-backlinks", label: "Show backlinks", group: "Commands", run: () => openPanelView("backlinks") },
       { id: "show-outline", label: "Show outline", group: "Commands", run: () => openPanelView("outline") },
       { id: "show-outgoing", label: "Show outgoing", group: "Commands", run: () => openPanelView("outgoing") },
@@ -1522,6 +1555,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
     }
 
     if (view === "chat" && root) {
+      const activeWrites = workspaceWrites.current;
       return (
         <ChatPanel
           embedded
@@ -1532,17 +1566,31 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
           noteText={current && !current.file.binary && !current.file.tooLarge ? current.draft : null}
           notes={notes}
           openPaths={openPaths}
-          agent={chatAgent}
           model={chatModel}
           session={chatSession}
           contextLimit={settings.contextLimit}
           ask={chatAsk}
-          onAgent={setChatAgent}
           onModel={setChatModel}
           onSession={setChatSession}
           onClose={closePanel}
           onBeforeSend={() => saveDirtyNotesAndWait()}
-          onEdited={paths => { void refreshOpenFromDisk(paths); void refresh(paths); }}
+          onEdited={(paths, run) => {
+            if (!vaultReady.current || workspaceWrites.current !== activeWrites) return;
+            const file = run?.files[0];
+            if (file && run?.files.length === 1) {
+              const from = !file.undone && file.from ? file.from : file.path;
+              const to = file.undone ? file.from : file.path;
+              const removed = file.undone ? file.kind === "created" : file.kind === "deleted";
+              const source = joinPath(root, from);
+              const doc = docsRef.current.find(item => projectKey(item.path) === projectKey(source));
+              if ((!doc || (!isNoteDirty(doc) && !doc.saving)) && (removed || (to && from !== to))) {
+                const next = removed ? removedPaths(source) : movedPaths([{ from, to: to! }], () => {}, root);
+                void changeVaultFiles(next, async () => {}).catch(reason => setError(String(reason)));
+              }
+            }
+            void refreshOpenFromDisk(paths);
+            void refresh(paths);
+          }}
           onOpen={(path, heading) => void openLinked(path, focusedRef.current, heading)}
           onSaveNote={(title, text) => void saveChatNote(title, text)}
         />
@@ -1576,7 +1624,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
             projectName={vaultName(explorerRoot)}
             workspace={{ openChange, revealChange, revealInExplorer, reportError: setError }}
             visible={visible}
-            reveal={null}
+            reveal={folderReveal}
             chatFiles={{
               standalone: true,
               hideHeader: true,
@@ -1774,6 +1822,10 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
                     onSave={() => void save(paneDoc.path)}
                     onClose={() => void close(pane.id, paneDoc.path)}
                     onOpenPath={(path, heading) => { void openLinked(path, pane.id, heading); }}
+                    onOpenFolder={path => {
+                      openPanelView("files");
+                      setFolderReveal(previous => ({ path, expand: true, nonce: (previous?.nonce ?? 0) + 1 }));
+                    }}
                     onCreateNote={name => void createNote(name)}
                     onError={message => setError(message)}
                     onSplit={direction => {
@@ -1789,7 +1841,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
                     }}
                     onHoverNote={hoverNote}
                     onHoverTag={hoverTag}
-                    onPasteFiles={files => void pasteFiles(pane.id, paneDoc, files)}
+                    onAttachFiles={(files, offset) => void attachFiles(pane.id, paneDoc, files, offset)}
                     onInsertTemplate={() => void openTemplates()}
                     onRename={root && relativeTo(root, paneDoc.path) ? () => startRename(paneDoc.path) : undefined}
                     onDelete={currentPane.id === pane.id && root && relativeTo(root, paneDoc.path) ? deleteCurrentFile : undefined}
