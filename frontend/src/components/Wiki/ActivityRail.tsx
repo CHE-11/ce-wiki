@@ -23,11 +23,12 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
+  isDataviewPanelId,
   isWikiPanelView,
   WIKI_RAIL_BANDS,
   wikiRailBands,
   otherWikiSide,
-  type WikiPanelView,
+  type DataviewPanelSpec,
   type WikiRailBand,
   type WikiRailEntry,
   type WikiRailItem,
@@ -37,23 +38,7 @@ import {
 import { useLayout } from "@/lib/stores/layout";
 import { ContextMenu, ContextMenuItem } from "../ContextMenu";
 import { RailLabelsSwitch } from "../RailLabelsSwitch";
-
-export const WIKI_PANEL_TITLES: Record<WikiPanelView, string> = {
-  fileInfo: "File info",
-  files: "Files",
-  search: "Search",
-  tags: "Tags",
-  dataview: "Dataview",
-  broken: "Broken links",
-  orphans: "Orphans",
-  trash: "Trash",
-  recovery: "Recovery",
-  chat: "Chat",
-  backlinks: "Backlinks",
-  outline: "Outline",
-  outgoing: "Outgoing",
-  properties: "Properties",
-};
+import { dataviewIcon } from "./DataviewIcons";
 
 type RailItemMeta = {
   buttonId: string;
@@ -63,7 +48,7 @@ type RailItemMeta = {
   icon: LucideIcon;
 };
 
-export const WIKI_RAIL_META: Record<WikiRailItem, RailItemMeta> = {
+const WIKI_RAIL_META: Record<Exclude<WikiRailItem, DataviewPanelSpec["id"]>, RailItemMeta> = {
   fileInfo: { buttonId: "wiki-right-file-info", iconId: "wiki-right-file-info-icon", captionId: "wiki-right-file-info-label", label: "File info", icon: FileText },
   files: { buttonId: "wiki-toggle-files", iconId: "wiki-files-icon", captionId: "wiki-toggle-files-caption", label: "Files", icon: Files },
   search: { buttonId: "wiki-toggle-search", iconId: "wiki-search-icon", captionId: "wiki-toggle-search-caption", label: "Search", icon: Search },
@@ -80,6 +65,18 @@ export const WIKI_RAIL_META: Record<WikiRailItem, RailItemMeta> = {
   outgoing: { buttonId: "wiki-right-outgoing", iconId: "wiki-right-outgoing-icon", captionId: "wiki-right-outgoing-label", label: "Outgoing", icon: ArrowUpRight },
   properties: { buttonId: "wiki-right-properties", iconId: "wiki-right-properties-icon", captionId: "wiki-right-properties-label", label: "Properties", icon: SlidersHorizontal },
 };
+
+export function wikiRailMeta(item: WikiRailItem, panels: DataviewPanelSpec[]): RailItemMeta {
+  if (!isDataviewPanelId(item)) return WIKI_RAIL_META[item];
+  const panel = panels.find(entry => entry.id === item);
+  return {
+    buttonId: `wiki-toggle-${item}`,
+    iconId: `wiki-${item}-icon`,
+    captionId: `wiki-toggle-${item}-caption`,
+    label: panel?.name ?? "Dataview",
+    icon: dataviewIcon(panel?.icon),
+  };
+}
 
 type WikiRailHover = {
   side: WikiRailSide;
@@ -290,7 +287,7 @@ export function ActivityRail({
   }
 
   function renderItem(item: WikiRailItem, index: number, band: WikiRailBand, bandCount: number) {
-    const meta = WIKI_RAIL_META[item];
+    const meta = wikiRailMeta(item, rails.dataviewPanels);
     const Icon = meta.icon;
     const isPanel = isWikiPanelView(item);
     const active = item === "graph" ? graphActive : isPanel && slot.open && slot.active === item;
@@ -343,7 +340,7 @@ export function ActivityRail({
             onClick={() => onToggleIcon(item)}
           >
             <Check size={14} aria-hidden="true" className={cn(!shown(item) && "invisible")} />
-            {item === "settings" ? "Settings" : WIKI_RAIL_META[item].label}
+            <span className="truncate">{item === "settings" ? "Settings" : wikiRailMeta(item, rails.dataviewPanels).label}</span>
           </button>
         ))}
       </div>
@@ -413,7 +410,7 @@ export function ActivityRail({
           y={menu.y}
           onClose={() => {
             setMenu(null);
-            const target = selected && document.getElementById(WIKI_RAIL_META[selected].buttonId);
+            const target = selected && document.getElementById(wikiRailMeta(selected, rails.dataviewPanels).buttonId);
             (target ?? document.getElementById(RAIL_ID[side]))?.focus();
           }}
         >
@@ -453,7 +450,7 @@ export function ActivityRail({
   );
 }
 
-export function RailDragGhost() {
+export function RailDragGhost({ panels }: { panels: DataviewPanelSpec[] }) {
   const drag = useWikiRailDrag();
   if (!drag) return null;
   return (
@@ -463,7 +460,7 @@ export function RailDragGhost() {
       style={{ left: drag.x + 10, top: drag.y + 14 }}
     >
       <span id="wiki-rail-drag-ghost-title" className="truncate">
-        {WIKI_RAIL_META[drag.item].label}{drag.hover && " / " + drag.hover.side + " " + drag.hover.band}
+        {wikiRailMeta(drag.item, panels).label}{drag.hover && " / " + drag.hover.side + " " + drag.hover.band}
       </span>
     </div>
   );

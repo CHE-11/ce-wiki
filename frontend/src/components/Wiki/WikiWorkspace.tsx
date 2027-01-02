@@ -64,6 +64,7 @@ import {
   type SavedQuery,
 } from "@/lib/wiki-vault-io";
 import {
+  addDataviewPanel,
   closeWikiRailSide,
   wikiSideOf,
   DEFAULT_VAULT_SETTINGS,
@@ -112,12 +113,13 @@ import { ChoiceDialog, PromptDialog } from "./PromptDialog";
 import { NoteProperties } from "./NoteProperties";
 import { ChatPanel, type WikiAsk } from "./ChatPanel";
 import { FileInfoView } from "./FileInfoView";
-import { WIKI_PANEL_TITLES, WIKI_RAIL_META, ActivityRail, RailDragGhost } from "./ActivityRail";
+import { ActivityRail, RailDragGhost, wikiRailMeta } from "./ActivityRail";
 import { useVault } from "./useVault";
 import {
   BacklinksView,
   BrokenLinksView,
   DataviewPanel,
+  DataviewPanelResults,
   GraphView,
   OrphansView,
   OutlineView,
@@ -164,6 +166,7 @@ const ZONE_LABEL: Record<TabDropZone, string> = {
 
 function defaultRails(): WikiRailState {
   return {
+    dataviewPanels: [],
     hidden: [],
     left: {
       open: DEFAULT_VAULT_WORKSPACE.leftOpen,
@@ -431,6 +434,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       setSidebar(vault.workspace.sidebar);
       setRightPanelWidth(vault.workspace.rightPanelWidth);
       setRails({
+        dataviewPanels: vault.workspace.dataviewPanels,
         hidden: vault.workspace.hiddenRailItems,
         left: {
           open: vault.workspace.leftOpen,
@@ -495,6 +499,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         leftOpen: rails.left.open,
         leftView: rails.left.active ?? "files",
         railVersion: WIKI_RAIL_VERSION,
+        dataviewPanels: rails.dataviewPanels,
         hiddenRailItems: rails.hidden,
         leftOrder: rails.left.order,
         leftTopCount: rails.left.topCount,
@@ -1099,7 +1104,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
   async function changeVaultFiles(
     nextPath: (path: string) => string | null,
     apply: () => Promise<unknown>,
-    links?: ReturnType<typeof planVaultMove>,
+    links?: Awaited<ReturnType<typeof planVaultMove>>,
   ) {
     if (!root || fileChange.current.running) throw new Error("Wait for the current file operation to finish.");
     const edits = new Map(links?.updates.map(edit => [projectKey(joinPath(root, edit.path)), edit]));
@@ -1165,17 +1170,26 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
     }
   }
 
-  const moveVaultFiles: MoveOpenFiles = async (moves, apply) => {
+  const moveVaultFiles: MoveOpenFiles = async (moves, apply, onProgress) => {
     if (!root) throw new Error("The vault has closed.");
     if (!moves.length) return;
     const { planVaultMove } = await import("@/lib/wiki-move");
     const before = await savedNotes();
+    const vault = settingsWrites.current;
+    const revision = fileChange.current.revision;
+    const links = await planVaultMove(moves, before, vaultFiles.paths,
+      onProgress && ((checked, notes) => onProgress({ checked, notes })));
+    // A long scan yields to the UI. Check the vault and open destinations again before writing.
+    if (!vaultReady.current || vault !== settingsWrites.current || revision !== fileChange.current.revision) {
+      throw new Error("The vault changed while finding references. Try the move again.");
+    }
     const moved = movedPaths(moves, checkClosed, root);
-    const links = planVaultMove(moves, before, vaultFiles.paths);
     try {
       await changeVaultFiles(moved, async () => {
+        onProgress?.("renaming");
         await markYours(links.updates.map(edit => edit.path));
         await apply(links.updates);
+        onProgress?.("refreshing");
       }, links);
     } finally {
       // The native file list can still contain the old names until the watcher fires.
@@ -1567,9 +1581,11 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
   const boxes = positions(layout);
 
   function renderSidePanelContent(side: WikiRailSide, view: WikiPanelView) {
+    const meta = wikiRailMeta(view, rails.dataviewPanels);
+    const panel = rails.dataviewPanels.find(item => item.id === view);
     function closePanel() {
       setRails(current => closeWikiRailSide(current, side));
-      const toggle = document.getElementById(WIKI_RAIL_META[view].buttonId);
+      const toggle = document.getElementById(meta.buttonId);
       (toggle ?? document.getElementById(`wiki-${side}-rail`))?.focus();
     }
 
@@ -1628,7 +1644,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       <>
         {(view !== "files" || !explorerRoot) && (
           <div id={headerId} className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 pr-1 pl-3 text-xs text-zinc-400">
-            <span id={headerId + "-text"} className="mr-auto truncate">{WIKI_PANEL_TITLES[view]}</span>
+            <span id={headerId + "-text"} className="mr-auto truncate">{meta.label}</span>
             {view !== "chat" && indexStatus}
             {closeButton}
           </div>
@@ -1687,12 +1703,20 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         ))}
         {view === "search" && <SearchView root={explorerRoot} notes={notes} unsaved={unsaved} current={currentNote?.path ?? null} revision={revision} onOpen={(path, heading) => void openLinked(path, focusedRef.current, heading)} onAsk={askVault} onHover={hoverNote} />}
         {view === "tags" && <TagsView notes={notes} onOpen={path => void open(path)} onHoverTag={hoverTag} />}
+        {panel && (
+          <DataviewPanelResults key={panel.id} id={"wiki-" + panel.id} query={panel.query}
+            notes={notes} current={currentNote} onOpen={path => void open(path)} />
+        )}
         {view === "dataview" && (
           <DataviewPanel
             notes={notes}
             current={currentNote}
             saved={savedQueries}
             onOpen={path => void open(path)}
+            onCreatePanel={(name, icon, query) => {
+              const id = `dataview-${crypto.randomUUID()}` as const;
+              setRails(state => addDataviewPanel(state, { id, name, icon, query }));
+            }}
             onSaveQuery={(name, query) => {
               if (!root) return;
               const next = [...savedQueries.filter(item => item.query !== query), { id: String(Date.now()), name, query }];
@@ -1763,7 +1787,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         />
         {rails.left.open && rails.left.active && (
           <>
-            <aside id="wiki-explorer" aria-label={WIKI_PANEL_TITLES[rails.left.active]} style={{ width: sidebar }} className="flex min-w-0 shrink-0 flex-col overflow-hidden bg-chrome">
+            <aside id="wiki-explorer" aria-label={wikiRailMeta(rails.left.active, rails.dataviewPanels).label} style={{ width: sidebar }} className="flex min-w-0 shrink-0 flex-col overflow-hidden bg-chrome">
               {renderSidePanelContent("left", rails.left.active)}
             </aside>
             <Splitter id="wiki-explorer-resize" orientation="vertical" size={sidebar} min={164} max={640}
@@ -1926,7 +1950,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
           <>
             <Splitter id="wiki-right-panel-resize" orientation="vertical" size={rightPanelWidth} min={220} max={640} invert
               label="Resize right sidebar" onResize={setRightPanelWidth} onReset={() => setRightPanelWidth(DEFAULT_VAULT_WORKSPACE.rightPanelWidth)} />
-            <aside id="wiki-right-panel" aria-label={WIKI_PANEL_TITLES[rails.right.active]} style={{ width: rightPanelWidth }} className="flex min-w-0 shrink-0 flex-col overflow-hidden border-l border-zinc-800 bg-chrome">
+            <aside id="wiki-right-panel" aria-label={wikiRailMeta(rails.right.active, rails.dataviewPanels).label} style={{ width: rightPanelWidth }} className="flex min-w-0 shrink-0 flex-col overflow-hidden border-l border-zinc-800 bg-chrome">
               {renderSidePanelContent("right", rails.right.active)}
             </aside>
           </>
@@ -1997,7 +2021,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       />
       {visible && settings.hoverPreview && <HoverPreview target={hover} onOpen={path => { setHover(null); void open(path); }} />}
       {visible && <TabDragGhost />}
-      {visible && <RailDragGhost />}
+      {visible && <RailDragGhost panels={rails.dataviewPanels} />}
       {visible && <WikiZoomKeys />}
     </div>
   );

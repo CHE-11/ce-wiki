@@ -20,7 +20,8 @@ export function isVaultSession(name: string) {
 export type NoteView = "source" | "preview" | "live" | "split";
 export const WIKI_NOTE_PANELS = ["backlinks", "outline", "outgoing", "properties"] as const;
 type WikiNotePanel = typeof WIKI_NOTE_PANELS[number];
-export type WikiPanelView = "fileInfo" | "files" | "search" | "tags" | "dataview" | "broken" | "orphans" | "trash" | "recovery" | "chat" | WikiNotePanel;
+export type DataviewPanelSpec = { id: `dataview-${string}`; name: string; icon: string; query: string };
+export type WikiPanelView = "fileInfo" | "files" | "search" | "tags" | "dataview" | "broken" | "orphans" | "trash" | "recovery" | "chat" | WikiNotePanel | DataviewPanelSpec["id"];
 export type WikiRailAction = "graph";
 export type WikiRailItem = WikiPanelView | WikiRailAction;
 export type WikiRailEntry = WikiRailItem | "settings";
@@ -71,6 +72,7 @@ export type WikiRailSlot = {
 };
 
 export type WikiRailState = {
+  dataviewPanels: DataviewPanelSpec[];
   hidden: WikiRailEntry[];
   left: WikiRailSlot;
   right: WikiRailSlot;
@@ -146,6 +148,7 @@ export type VaultWorkspace = {
   leftOpen: boolean;
   leftView: WikiLeftView;
   railVersion: number;
+  dataviewPanels: DataviewPanelSpec[];
   hiddenRailItems: WikiRailEntry[];
   leftOrder: WikiRailItem[];
   leftTopCount: number;
@@ -234,6 +237,7 @@ export const DEFAULT_VAULT_WORKSPACE: VaultWorkspace = {
   leftOpen: true,
   leftView: "files",
   railVersion: WIKI_RAIL_VERSION,
+  dataviewPanels: [],
   hiddenRailItems: [],
   leftOrder: [...DEFAULT_WIKI_LEFT_TOP, ...DEFAULT_WIKI_LEFT_BOTTOM],
   leftTopCount: DEFAULT_WIKI_LEFT_TOP.length,
@@ -278,12 +282,28 @@ function asAutoSave(value: unknown, fallback: WikiAutoSave): WikiAutoSave {
   return value === "off" || value === "afterDelay" || value === "onFocusChange" ? value : fallback;
 }
 
+export function isDataviewPanelId(value: unknown): value is DataviewPanelSpec["id"] {
+  return typeof value === "string" && /^dataview-[a-z0-9-]+$/i.test(value);
+}
+
+function readDataviewPanels(raw: unknown): DataviewPanelSpec[] {
+  const panels: DataviewPanelSpec[] = [];
+  if (!Array.isArray(raw)) return panels;
+  for (const entry of raw) {
+    const { id, name, icon, query } = asRecord(entry) ?? {};
+    if (!isDataviewPanelId(id) || panels.some(panel => panel.id === id)) continue;
+    if (typeof name !== "string" || !name.trim() || typeof query !== "string" || !query.trim()) continue;
+    panels.push({ id, name: name.trim(), icon: asString(icon, "Table"), query });
+  }
+  return panels;
+}
+
 export function isWikiPanelView(value: unknown): value is WikiPanelView {
-  return typeof value === "string" && WIKI_PANEL_VIEWS.includes(value as WikiPanelView);
+  return isDataviewPanelId(value) || WIKI_PANEL_VIEWS.includes(value as WikiPanelView);
 }
 
 export function isWikiRailItem(value: unknown): value is WikiRailItem {
-  return typeof value === "string" && WIKI_RAIL_ITEMS.includes(value as WikiRailItem);
+  return value === "graph" || isWikiPanelView(value);
 }
 
 function clampCount(value: unknown, length: number, fallback = length) {
@@ -329,7 +349,7 @@ function activePanelFor(order: readonly WikiRailItem[], preferred: unknown): Wik
   return isWikiPanelView(preferred) && panels.includes(preferred) ? preferred : panels[0];
 }
 
-function readRailOrder(rawOrder: unknown, rawTopCount: unknown, rawCenterCount: unknown, fallback: readonly WikiRailItem[], fallbackTop: number) {
+function readRailOrder(rawOrder: unknown, rawTopCount: unknown, rawCenterCount: unknown, fallback: readonly WikiRailItem[], fallbackTop: number, items: ReadonlySet<WikiRailItem>) {
   const source = Array.isArray(rawOrder) ? rawOrder : fallback;
   const boundary = clampCount(Array.isArray(rawOrder) ? rawTopCount : fallbackTop, source.length);
   const centerEnd = boundary + clampCount(rawCenterCount, source.length - boundary, 0);
@@ -337,7 +357,7 @@ function readRailOrder(rawOrder: unknown, rawTopCount: unknown, rawCenterCount: 
   let topCount = 0;
   let centerCount = 0;
   for (const [index, entry] of source.entries()) {
-    if (!isWikiRailItem(entry) || order.includes(entry)) continue;
+    if (!items.has(entry) || order.includes(entry)) continue;
     order.push(entry);
     if (index < boundary) topCount += 1;
     else if (index < centerEnd) centerCount += 1;
@@ -345,18 +365,18 @@ function readRailOrder(rawOrder: unknown, rawTopCount: unknown, rawCenterCount: 
   return { order, topCount, centerCount };
 }
 
-function assignWikiRailItems(leftRead: ReturnType<typeof readRailOrder>, rightRead: ReturnType<typeof readRailOrder>) {
+function assignWikiRailItems(leftRead: ReturnType<typeof readRailOrder>, rightRead: ReturnType<typeof readRailOrder>, items: ReadonlySet<WikiRailItem>) {
   const left = wikiRailBands(leftRead.order, leftRead.topCount, leftRead.centerCount);
   const right = wikiRailBands(rightRead.order, rightRead.topCount, rightRead.centerCount);
   // Left wins duplicates without moving the remaining right icons between bands.
   for (const band of WIKI_RAIL_BANDS) {
     right[band] = right[band].filter(item => !leftRead.order.includes(item));
   }
-  for (const item of WIKI_RAIL_ITEMS) {
+  for (const item of items) {
     if (leftRead.order.includes(item) || rightRead.order.includes(item)) continue;
     if (item === "fileInfo") right.top.unshift(item);
     else if (DEFAULT_WIKI_LEFT_BOTTOM.includes(item)) left.bottom.push(item);
-    else if (DEFAULT_WIKI_LEFT_TOP.includes(item)) left.top.push(item);
+    else if (DEFAULT_WIKI_LEFT_TOP.includes(item) || isDataviewPanelId(item)) left.top.push(item);
     else if (DEFAULT_WIKI_RIGHT_BOTTOM.includes(item)) right.bottom.push(item);
     else right.top.push(item);
   }
@@ -368,6 +388,16 @@ function assignWikiRailItems(leftRead: ReturnType<typeof readRailOrder>, rightRe
     rightTopCount: right.top.length,
     rightCenterCount: right.center.length,
   };
+}
+
+export function addDataviewPanel(rails: WikiRailState, panel: DataviewPanelSpec): WikiRailState {
+  const side = wikiSideOf(rails, "dataview") ?? "left";
+  const { order, topCount, centerCount } = rails[side];
+  const bands = wikiRailBands(order, topCount, centerCount);
+  const band = WIKI_RAIL_BANDS.find(key => bands[key].includes("dataview")) ?? "top";
+  const next = { ...rails, dataviewPanels: [...rails.dataviewPanels, panel] };
+  const placed = moveWikiRailItem(next, panel.id, side, bands[band].indexOf("dataview") + 1, band, "all");
+  return openWikiRailPanel(placed, panel.id);
 }
 
 export function moveWikiRailItem(
@@ -569,8 +599,10 @@ export function parseVaultWorkspace(raw: unknown): VaultWorkspace {
   }
   const leftDefaultOrder = [...DEFAULT_WIKI_LEFT_TOP, ...DEFAULT_WIKI_LEFT_BOTTOM];
   const rightDefaultOrder = [...DEFAULT_WIKI_RIGHT_TOP, ...DEFAULT_WIKI_RIGHT_BOTTOM];
-  const leftRead = readRailOrder(data.leftOrder, data.leftTopCount, data.leftCenterCount, leftDefaultOrder, DEFAULT_WIKI_LEFT_TOP.length);
-  const rightRead = readRailOrder(data.rightOrder, data.rightTopCount, data.rightCenterCount, rightDefaultOrder, DEFAULT_WIKI_RIGHT_TOP.length);
+  const dataviewPanels = readDataviewPanels(data.dataviewPanels);
+  const items = new Set([...WIKI_RAIL_ITEMS, ...dataviewPanels.map(panel => panel.id)]);
+  const leftRead = readRailOrder(data.leftOrder, data.leftTopCount, data.leftCenterCount, leftDefaultOrder, DEFAULT_WIKI_LEFT_TOP.length, items);
+  const rightRead = readRailOrder(data.rightOrder, data.rightTopCount, data.rightCenterCount, rightDefaultOrder, DEFAULT_WIKI_RIGHT_TOP.length, items);
   const railVersion = asNumber(data.railVersion, 1, 1, WIKI_RAIL_VERSION);
   if (railVersion < 2) {
     const at = leftRead.order.indexOf("search");
@@ -594,7 +626,7 @@ export function parseVaultWorkspace(raw: unknown): VaultWorkspace {
     rightRead.order = rightDefaultOrder;
     rightRead.topCount = DEFAULT_WIKI_RIGHT_TOP.length;
   }
-  const assigned = assignWikiRailItems(leftRead, rightRead);
+  const assigned = assignWikiRailItems(leftRead, rightRead, items);
   const chatOpen = asBool(data.chatOpen, DEFAULT_VAULT_WORKSPACE.chatOpen);
   const chatWidth = asNumber(data.chatWidth, DEFAULT_VAULT_WORKSPACE.chatWidth, 260, 640);
   const leftPanels = wikiSidePanels(assigned.leftOrder);
@@ -624,8 +656,9 @@ export function parseVaultWorkspace(raw: unknown): VaultWorkspace {
     leftOpen: leftOpen && data.leftView !== "graph",
     leftView: leftActive ?? "files",
     railVersion: WIKI_RAIL_VERSION,
+    dataviewPanels,
     hiddenRailItems: Array.isArray(data.hiddenRailItems)
-      ? [...new Set(data.hiddenRailItems.filter((item): item is WikiRailEntry => item === "settings" || isWikiRailItem(item)))]
+      ? [...new Set(data.hiddenRailItems.filter((item): item is WikiRailEntry => item === "settings" || items.has(item)))]
       : [],
     ...assigned,
     rightPanelOpen,

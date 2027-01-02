@@ -102,18 +102,31 @@ function rewrite(node: MdNode, source: string) {
 
 type InlineState = (code: number | null) => InlineState | undefined;
 type InlineEffects = {
+  check(construct: { tokenize: typeof checkWikiOpener }, ok: InlineState, nok: InlineState): InlineState;
   enter(type: "data"): void;
   consume(code: number): void;
   exit(type: "data"): void;
 };
 
-// Keep ![[...]] together until splitText runs. Otherwise Markdown turns
+// Look ahead without consuming the next link in [[one]][[two]].
+function checkWikiOpener(effects: InlineEffects, ok: InlineState, nok: InlineState): InlineState {
+  return code => {
+    if (code !== 91 /* [ */) return nok(code);
+    effects.enter("data");
+    effects.consume(code);
+    effects.exit("data");
+    return next => next === 91 ? ok(next) : nok(next);
+  };
+}
+
+// Keep [[...]] and ![[...]] together until splitText runs. Otherwise Markdown turns
 // _Inbox_ into emphasis, splitting the path across several sibling nodes.
-function tokenizeEmbed(effects: InlineEffects, ok: InlineState, nok: InlineState): InlineState {
-  const opener = "![[";
+function tokenizeWikiLink(effects: InlineEffects, ok: InlineState, nok: InlineState): InlineState {
+  let opener = "[[";
   let index = 0;
   return function scan(code) {
     if (code === null || code < 0) return nok(code);
+    if (index === 0 && code === 33 /* ! */) opener = "![[";
     if (index < opener.length && code !== opener.charCodeAt(index)) return nok(code);
     if (index === 0) effects.enter("data");
     effects.consume(code);
@@ -123,15 +136,20 @@ function tokenizeEmbed(effects: InlineEffects, ok: InlineState, nok: InlineState
       if (next !== 93 || index === opener.length + 1) return nok(next);
       effects.consume(next);
       effects.exit("data");
-      // Let Markdown handle ordinary images with a bracketed alt label.
-      return after => after === 40 /* ( */ || after === 91 /* [ */ ? nok(after) : ok(after);
+      // Let Markdown handle ordinary links and images with bracketed labels.
+      return after => {
+        if (after === 40 /* ( */) return nok(after);
+        if (after === 91 /* [ */) return effects.check({ tokenize: checkWikiOpener }, ok, nok)(after);
+        return ok(after);
+      };
     };
   };
 }
 
 export function remarkWikiLinks(this: { data(): object }) {
   const data: { micromarkExtensions?: unknown[] } = this.data();
-  (data.micromarkExtensions ??= []).push({ text: { 33: { tokenize: tokenizeEmbed } } });
+  const wiki = { tokenize: tokenizeWikiLink };
+  (data.micromarkExtensions ??= []).push({ text: { 33: wiki, 91: wiki } });
   return (tree: MdNode, file: { value: string | Uint8Array }) => rewrite(tree, String(file.value));
 }
 

@@ -11,6 +11,7 @@ import { DEFAULT_VAULT_SETTINGS, type VaultSettings } from "@/lib/wiki-vault";
 import { Dialog } from "../Dialogs/Dialog";
 import { NumberInput } from "../NumberInput";
 import { SettingsSwitch } from "../Settings/SettingsSwitch";
+import { VaultFolderCombobox } from "../Settings/VaultFolderCombobox";
 import { AppUpdates } from "./AppUpdates";
 import { ModuleSettings, matchingModules, type ModuleSettingsProps } from "./ModuleSettings";
 import { LinkPreview } from "./NoteLink";
@@ -155,12 +156,11 @@ function AppearancePreview({ settings }: Pick<Props, "settings">) {
   );
 }
 
-function SettingRow({ field, settings, onChange }: Pick<Props, "settings" | "onChange"> & { field: Exclude<WikiSetting, { app: true } | { action: true }> }) {
+function SettingRow({ field, settings, vaultPath, onChange }: Pick<Props, "settings" | "vaultPath" | "onChange"> & { field: Exclude<WikiSetting, { app: true } | { action: true }> }) {
   const id = "wiki-settings-" + field.id;
   const wide = "folder" in field || "options" in field || "globs" in field;
   const inputId = wide ? id + "-input" : id;
   const rowHeight = field.key === "sidebarRowHeight" ? wikiSidebarMetrics(settings).rowHeight : undefined;
-  const [folderDraft, setFolderDraft] = useState<string | null>(null);
   const update = (value: VaultSettings[typeof field.key]) => onChange({ ...settings, [field.key]: value });
 
   return (
@@ -201,22 +201,21 @@ function SettingRow({ field, settings, onChange }: Pick<Props, "settings" | "onC
             One glob per line. Use *.tmp for file names or drafts/** for a folder. Toggle visibility in the explorer.
           </p>
         </div>
-      ) : field.key === "attachmentFolder" ? (
-        <div id={id + "-editor"} className="min-w-0 sm:w-60">
-          <input
+      ) : field.key === "attachmentFolder" || field.key === "templatesFolder" ? (
+        <div id={id + "-editor"} className="min-w-0 sm:w-60 sm:shrink-0">
+          <VaultFolderCombobox
+            key={vaultPath}
             id={inputId}
-            aria-describedby={id + "-hint"}
-            value={folderDraft ?? settings.attachmentFolder}
-            spellCheck={false}
-            className={cn(fieldClass, "w-full")}
-            onChange={event => {
-              // Keep trailing slashes while typing a nested folder.
-              setFolderDraft(event.target.value);
-              update(event.target.value);
-            }}
-            onBlur={() => setFolderDraft(null)}
+            vaultPath={vaultPath}
+            value={settings[field.key]}
+            attachments={field.key === "attachmentFolder"}
+            describedBy={id + "-hint"}
+            className={fieldClass}
+            onChange={update}
           />
-          <p id={id + "-hint"} className="mt-1 text-xs text-zinc-400">Relative to this vault. Created on first paste.</p>
+          <p id={id + "-hint"} className="mt-1 text-xs text-zinc-400">
+            {field.key === "attachmentFolder" ? "Relative to this vault. Created on first paste." : "Includes templates in subfolders."}
+          </p>
         </div>
       ) : "folder" in field ? (
         <input id={inputId} value={settings[field.key]} spellCheck={false} className={cn(fieldClass, "sm:w-60")} onChange={event => update(event.target.value)} />
@@ -290,7 +289,7 @@ function SettingsForm({ vaultPath, recentVaults, settings, onChange, onOpenVault
   const search = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const shortcuts = active === "shortcuts" || query.trim() ? matchingShortcuts(query, settings.shortcuts) : [];
-  const modules = active === "modules" || query.trim() ? matchingModules(query) : [];
+  const modules = active === "modules" || query.trim() ? matchingModules(query, railProps.rails.dataviewPanels) : [];
   const sections = visibleWikiSettings(active, query, themeNames, shortcuts.length > 0, modules.length > 0);
   const [appearance, setAppearance] = useState(readAppearance);
   const [appearanceError, setAppearanceError] = useState("");
@@ -432,7 +431,7 @@ function SettingsForm({ vaultPath, recentVaults, settings, onChange, onOpenVault
                       {!searching && "group" in field && (
                         <h4 id={id + "-group-" + field.id} className="pt-3 pb-1 text-xs font-medium text-zinc-400">{field.group}</h4>
                       )}
-                      <SettingRow field={field} settings={settings} onChange={onChange} />
+                      <SettingRow field={field} settings={settings} vaultPath={vaultPath} onChange={onChange} />
                     </div>
                   ))}
                 </div>

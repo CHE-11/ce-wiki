@@ -22,6 +22,7 @@ import { highlightSearchHit, searchHighlights } from "@/lib/wiki-search";
 import { cn } from "@/lib/cn";
 import { listNoteSnapshots, readVaultText, type NoteSnapshot, type SavedQuery } from "@/lib/wiki-vault-io";
 import { DataviewHelp } from "./DataviewHelp";
+import { CreateDataviewPanelDialog } from "./CreateDataviewPanelDialog";
 import { highlightedText, SearchFields } from "./SearchFields";
 import { GraphCanvas } from "./GraphCanvas";
 
@@ -303,30 +304,50 @@ function DataviewResults({ id, result, onOpen }: { id: string; result: ReturnTyp
   );
 }
 
-export function DataviewPanel({ notes, current, saved = [], onOpen, onSaveQuery }: {
+type DataviewProps = {
   notes: VaultNote[];
   current: VaultNote | null;
-  saved?: SavedQuery[];
   onOpen: Open;
+};
+
+export function DataviewPanelResults({ id, query, notes, current, onOpen }: DataviewProps & { id: string; query: string }) {
+  const result = useMemo(() => runDataviewQuery(query, notes, current), [query, notes, current]);
+  return (
+    <div id={id + "-results"} className="min-h-0 flex-1 overflow-auto">
+      <DataviewResults id={id + "-table"} result={result} onOpen={onOpen} />
+    </div>
+  );
+}
+
+export function DataviewPanel({ notes, current, saved = [], onOpen, onSaveQuery, onCreatePanel }: DataviewProps & {
+  saved?: SavedQuery[];
   onSaveQuery?: (name: string, query: string) => void;
+  onCreatePanel: (name: string, icon: string, query: string) => void;
 }) {
   const [query, setQuery] = useState("TABLE file.mtime, file.tags\nSORT file.name ASC");
   const [ran, setRan] = useState(query);
-  const result = useMemo(() => runDataviewQuery(ran, notes, current), [ran, notes, current]);
+  const [creating, setCreating] = useState(false);
+  function createPanel() {
+    setRan(query);
+    if (!runDataviewQuery(query, [], current).error) setCreating(true);
+  }
   return (
     <div id="wiki-dataview-panel" className="flex min-h-0 flex-1 flex-col gap-2 p-2">
       <textarea id="wiki-dataview-query" aria-label="Dataview query" value={query} className="h-28 rounded border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] text-zinc-100 outline-none focus-visible:border-sky-400" onChange={event => setQuery(event.target.value)} />
-      <div id="wiki-dataview-actions" className="flex gap-2">
+      <div id="wiki-dataview-actions" className="flex flex-wrap gap-1">
         <button id="wiki-dataview-run" type="button" className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-100 hover:bg-zinc-700" onClick={() => setRan(query)}>Run query</button>
         <button id="wiki-dataview-save" type="button" className="rounded px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800" onClick={() => onSaveQuery?.(query.split("\n")[0] || "Query", query)}>Save query</button>
+        <button id="wiki-dataview-create-panel" type="button" className="rounded px-2 py-1 text-left text-xs text-sky-300 hover:bg-zinc-800" onClick={createPanel}>Create Panel from Dataview</button>
       </div>
+      {creating && <CreateDataviewPanelDialog
+        onClose={() => setCreating(false)}
+        onCreate={(name, icon) => { setCreating(false); onCreatePanel(name, icon, query); }}
+      />}
       <DataviewHelp notes={notes} />
       {saved.map(item => (
         <button id={"wiki-dataview-saved-" + item.id} key={item.id} type="button" className="text-left text-[11px] text-zinc-400 hover:text-white" onClick={() => { setQuery(item.query); setRan(item.query); }}>{item.name}</button>
       ))}
-      <div id="wiki-dataview-results" className="min-h-0 flex-1 overflow-auto">
-        <DataviewResults id="wiki-dataview-table" result={result} onOpen={onOpen} />
-      </div>
+      <DataviewPanelResults id="wiki-dataview" query={ran} notes={notes} current={current} onOpen={onOpen} />
     </div>
   );
 }

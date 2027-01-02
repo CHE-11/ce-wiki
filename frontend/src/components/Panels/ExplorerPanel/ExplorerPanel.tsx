@@ -71,6 +71,7 @@ import { readState, writeState } from "../../../lib/workspace-state";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "../../ContextMenu";
 import { ActionConfirmDialog } from "../../Dialogs/ActionConfirmDialog";
 import { BatchRenameDialog, type BatchFile } from "./BatchRenameDialog";
+import { MoveProgressDialog, type MovingItem } from "./MoveProgressDialog";
 import { createFolderBackgrounds, folderPathColor, treeIndentStyle } from "@/lib/tree-style";
 import { FileIcon } from "../../Editor/FileIcon";
 
@@ -228,7 +229,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
       pendingChoice.current = null;
     };
   }, [currentProjectKey, visible]);
-  const [moving, setMoving] = useState(false);
+  const [moving, setMoving] = useState<MovingItem | null>(null);
   const [indexedPaths, setFlatFiles] = useState<string[] | null>(null);
   const flatFiles = useMemo(() => isHidden && indexedPaths
     ? indexedPaths.filter(path => !isHidden(path)) : indexedPaths, [indexedPaths, isHidden]);
@@ -686,15 +687,23 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
   selectedRef.current = selected;
 
 
+  const moveItem = (item: MovingItem, to: string, replace: boolean) => {
+    const from = item.path;
+    return chatFiles.move([{ from, to }],
+      updates => renameProjectPath(project, from, to, updates, replace),
+      progress => setMoving({ ...item, progress }));
+  };
+
   const relocate = async (from: string, to: string, replace = false) => {
     if (moving) return;
     const fromLoc = resolveLocation(from);
     const toLoc = resolveLocation(to);
     if (!fromLoc.rootProject || !fromLoc.relativePath) return;
     if (roots && fromLoc.rootId !== toLoc.rootId) return;
-    setMoving(true);
+    const item = { path: from, index: 0, total: 1 };
+    setMoving(item);
     try {
-      await chatFiles.move([{ from, to }], updates => renameProjectPath(project, from, to, updates, replace));
+      await moveItem(item, to, replace);
       if (prevProjectKeyRef.current !== currentProjectKey) return;
       const destination = dirName(to);
       await load(dirName(from));
@@ -707,7 +716,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
       setSelectedPaths([to]);
       selectionAnchorRef.current = to;
     } finally {
-      setMoving(false);
+      setMoving(null);
     }
   };
 
@@ -801,21 +810,20 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
       return;
     }
     if (cut) setCutPaths([]);
+    const items = paths.filter(path => dirName(path) !== folder && resolveLocation(path).relativePath);
     const moved: string[] = [];
     const refresh = new Set<string>();
-    setMoving(true);
     try {
-      for (const path of paths) {
+      for (const [index, path] of items.entries()) {
         if (!transferCurrent()) break;
-        if (dirName(path) === folder) continue;
-        const from = resolveLocation(path);
-        if (!from.relativePath) continue;
+        const item = { path, index, total: items.length };
+        setMoving(item);
         const dest = await destinationFor(destination.rootProject, destination.relativePath, fileName(path));
         if (!dest || !transferCurrent()) continue;
         const to = folder ? folder + "/" + dest.name : dest.name;
         refresh.add(dirName(path));
         refresh.add(folder);
-        await chatFiles.move([{ from: path, to }], updates => renameProjectPath(project, path, to, updates, dest.replace));
+        await moveItem(item, to, dest.replace);
         moved.push(to);
       }
     } catch (caught) {
@@ -828,7 +836,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
         setSelectedPaths(moved);
         selectionAnchorRef.current = moved[0];
       }
-      setMoving(false);
+      setMoving(null);
     }
   };
   movePathsRef.current = movePaths;
@@ -1557,11 +1565,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({ project, projectName,
           </div>
         </div>
       ) : null}
-      {moving ? (
-        <p id={sid("explorer-moving")} role="status" className="px-3 py-1 text-xs text-zinc-500">
-          Moving and updating imports…
-        </p>
-      ) : null}
+      {visible && moving && !conflict && <MoveProgressDialog id={sid("explorer-moving")} item={moving} />}
       {copying ? (
         <p id={sid("explorer-copying")} className="px-3 py-1 text-xs text-zinc-500">
           Copying…

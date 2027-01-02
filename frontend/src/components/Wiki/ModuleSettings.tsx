@@ -3,10 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import { cn } from "@/lib/cn";
 import {
   WIKI_RAIL_ITEMS, wikiRailBands,
-  type WikiRailBand, type WikiRailEntry, type WikiRailItem, type WikiRailSide, type WikiRailState,
+  type DataviewPanelSpec, type WikiRailBand, type WikiRailEntry, type WikiRailItem, type WikiRailSide, type WikiRailState,
 } from "@/lib/wiki-vault";
 import { SettingsSwitch } from "../Settings/SettingsSwitch";
-import { WIKI_RAIL_META } from "./ActivityRail";
+import { wikiRailMeta } from "./ActivityRail";
 import { moduleKeywords } from "./settings";
 
 export type ModuleSettingsProps = {
@@ -23,16 +23,18 @@ const positions = [
   { side: "right", band: "center", label: "Right / center" },
   { side: "right", band: "bottom", label: "Right / bottom" },
 ] as const;
-const entries: WikiRailEntry[] = [...WIKI_RAIL_ITEMS, "settings"];
-const meta = { ...WIKI_RAIL_META, settings: { label: "Settings", icon: Settings } };
+function moduleMeta(item: WikiRailEntry, panels: DataviewPanelSpec[]) {
+  return item === "settings" ? { label: "Settings", icon: Settings } : wikiRailMeta(item, panels);
+}
 type Position = typeof positions[number];
 type DropTarget = { item: WikiRailItem; position: Position; index: number; after: boolean };
 type Drag = { item: WikiRailItem; x: number; y: number; target: DropTarget | null };
 
-export function matchingModules(query: string) {
+export function matchingModules(query: string, panels: DataviewPanelSpec[]) {
+  const entries: WikiRailEntry[] = [...WIKI_RAIL_ITEMS, ...panels.map(panel => panel.id), "settings"];
   const tokens = query.toLowerCase().trim().split(/\s+/);
   return entries.filter(item => {
-    const text = "modules activity rail " + moduleKeywords + " " + item + " " + meta[item].label.toLowerCase();
+    const text = "modules activity rail " + moduleKeywords + " " + item + " " + moduleMeta(item, panels).label.toLowerCase();
     return tokens.every(token => text.includes(token));
   });
 }
@@ -41,7 +43,7 @@ export function ModuleSettings({ rails, items, onToggleIcon, onMoveItem, onShowA
   items: WikiRailEntry[];
   onShowAll: () => void;
 }) {
-  const filtered = items.length !== entries.length;
+  const filtered = items.length !== WIKI_RAIL_ITEMS.length + rails.dataviewPanels.length + 1;
   const [drag, setDrag] = useState<Drag | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const pendingMove = useRef<{ item: WikiRailItem; control: "handle" | "position" } | null>(null);
@@ -64,7 +66,7 @@ export function ModuleSettings({ rails, items, onToggleIcon, onMoveItem, onShowA
     if (!result) return;
     const { position, index } = result;
     const count = bands[position.side][position.band].length;
-    setAnnouncement(meta[item].label + " moved to " + position.label + ", position " + (index + 1) + " of " + count);
+    setAnnouncement(moduleMeta(item, rails.dataviewPanels).label + " moved to " + position.label + ", position " + (index + 1) + " of " + count);
     const id = "wiki-module-" + item;
     document.getElementById(id + "-" + control)?.focus({ preventScroll: true });
     document.getElementById(id)?.scrollIntoView({ block: "nearest" });
@@ -145,7 +147,7 @@ export function ModuleSettings({ rails, items, onToggleIcon, onMoveItem, onShowA
   function row(item: WikiRailEntry, position?: Position, index = 0) {
     if (!items.includes(item)) return null;
     const id = "wiki-module-" + item;
-    const { label, icon: Icon } = meta[item];
+    const { label, icon: Icon } = moduleMeta(item, rails.dataviewPanels);
     const shown = !rails.hidden.includes(item);
     return (
       <div id={id} key={item} data-module-row={position && item}
@@ -174,7 +176,7 @@ export function ModuleSettings({ rails, items, onToggleIcon, onMoveItem, onShowA
         <label id={id + "-label"} htmlFor={id + "-switch"}
           className={cn("flex flex-1 basis-28 cursor-pointer items-center gap-2 text-sm", shown ? "text-zinc-200" : "text-zinc-400")}>
           <Icon size={15} aria-hidden="true" className="shrink-0 text-zinc-400" />
-          {label}
+          <span className="break-all">{label}</span>
         </label>
         <div id={id + "-controls"} className="ml-auto flex items-center gap-2">
           {item !== "settings" && position ? (
@@ -201,7 +203,7 @@ export function ModuleSettings({ rails, items, onToggleIcon, onMoveItem, onShowA
         {drag && (
           <div id="wiki-module-drag-ghost" aria-hidden="true" style={{ left: drag.x + 10, top: drag.y + 12 }}
             className="pointer-events-none fixed z-50 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 shadow-lg">
-            {meta[drag.item].label}{drag.target && " · " + drag.target.position.label}
+            {moduleMeta(drag.item, rails.dataviewPanels).label}{drag.target && " · " + drag.target.position.label}
           </div>
         )}
         {filtered && <button id="wiki-modules-all" type="button" className="text-sky-400 hover:underline" onClick={onShowAll}>

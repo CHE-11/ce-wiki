@@ -12,6 +12,7 @@ const hooks = registerHooks({
   },
 });
 const {
+  addDataviewPanel,
   closeWikiRailSide,
   DEFAULT_VAULT_WORKSPACE,
   isVaultSession,
@@ -529,6 +530,35 @@ test("vault workspaces remember hidden icons without removing their rail positio
   assert.deepEqual(restored.leftOrder, original.leftOrder);
   assert.deepEqual(restored.rightOrder, original.rightOrder);
   assert.deepEqual(parseVaultWorkspace({ hiddenRailItems: "graph" }).hiddenRailItems, []);
+});
+
+test("Dataview panels follow the editor, move independently and survive a vault reload", () => {
+  const w = parseVaultWorkspace({});
+  let rails = {
+    dataviewPanels: [], hidden: ["tags"],
+    left: { order: w.leftOrder, topCount: w.leftTopCount, centerCount: 0, active: "files", open: true },
+    right: { order: w.rightOrder, topCount: w.rightTopCount, centerCount: 0, active: "chat", open: true },
+  };
+  rails = moveWikiRailItem(rails, "dataview", "right", 0, "bottom");
+  const panel = { id: "dataview-one", name: "Reading", icon: "Book", query: 'LIST\nFROM "Books"' };
+  rails = addDataviewPanel(rails, panel);
+  assert.equal(rails.right.active, panel.id);
+  assert.equal(rails.right.order[rails.right.order.indexOf("dataview") + 1], panel.id);
+  rails = moveWikiRailItem(rails, panel.id, "left", 0, "center");
+  assert.equal(rails.left.active, panel.id);
+  assert.equal(toggleWikiRailPanel(rails, panel.id).left.open, false);
+  const saved = {
+    ...w, dataviewPanels: rails.dataviewPanels, hiddenRailItems: [...rails.hidden, panel.id],
+    leftOrder: rails.left.order, leftTopCount: rails.left.topCount, leftCenterCount: rails.left.centerCount,
+    leftView: rails.left.active, rightOrder: rails.right.order, rightTopCount: rails.right.topCount,
+    rightPanelView: rails.right.active, rightPanelOpen: true,
+  };
+  assert.deepEqual(parseVaultWorkspace(JSON.parse(serializeVaultFile(saved))), saved);
+  assert.deepEqual(parseVaultWorkspace({
+    ...saved, dataviewPanels: [panel, panel, { ...panel, id: "files" }, { ...panel, id: "dataview-bad", query: " " }],
+    leftOrder: ["dataview-bad", ...saved.leftOrder], leftTopCount: saved.leftTopCount + 1,
+    hiddenRailItems: [...saved.hiddenRailItems, "dataview-missing"],
+  }), saved);
 });
 
 test("both center bands persist after crossing rails and moving around hidden icons", () => {

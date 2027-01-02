@@ -14,7 +14,7 @@ const hooks = registerHooks({
   },
 });
 const libraries = {};
-for (const name of ["wiki-vault", "wiki-layout", "wiki-shortcuts", "commands", "recent-vaults", "wiki-nav", "paths", "tree", "cn"]) {
+for (const name of ["wiki-vault", "wiki-layout", "wiki-shortcuts", "commands", "recent-vaults", "wiki-nav", "paths", "tree", "cn", "wiki-dataview", "wiki-index"]) {
   libraries["@/lib/" + name] = await import("./" + name + ".ts");
 }
 hooks.deregister();
@@ -275,9 +275,49 @@ test("App updates install the checked version once, show progress and allow retr
   assert.doesNotMatch(render(), /Download failed/);
 });
 
+test("Dataview creation requires a name and filters the icon dropdown by name", async () => {
+  const Dialog = await component("CreateDataviewPanelDialog", {
+    "../Dialogs/Dialog": await component("../Dialogs/Dialog", { "../../lib/cn": libraries["@/lib/cn"] }, null),
+    "./DataviewIcons": await component("DataviewIcons", {}, null),
+  });
+  const html = renderToStaticMarkup(createElement(Dialog));
+  assert.match(html, /Panel Name/);
+  assert.match(html, /role="combobox"[^>]*aria-expanded="false"/);
+  assert.match(html, /<button[^>]+disabled=""[^>]*>Create Panel/);
+
+  let search = "BOOK";
+  const Picker = await component("DataviewIcons", {
+    react: { useState: initial => [initial === null ? search : initial, () => {}], useLayoutEffect() {} },
+  }, "DataviewIconSelect");
+  const render = () => renderToStaticMarkup(createElement(Picker, { value: "Book" }));
+  assert.match(render(), /role="option" aria-selected="true"[^>]*>.*Book/);
+  assert.doesNotMatch(render(), /Calendar/);
+  search = "xyzzy";
+  assert.match(render(), /No matching icons/);
+});
+
+test("a Dataview rail panel renders only live query matches with its own result IDs", async () => {
+  const { DataviewPanel, DataviewPanelResults } = await component("SideViews", {
+    "./DataviewHelp": { DataviewHelp: () => null },
+  }, null);
+  const { buildNote } = libraries["@/lib/wiki-index"];
+  const notes = [buildNote("Inbox.md", "/vault/Inbox.md", "# Inbox", 1)];
+  const props = { notes, current: null, onOpen() {} };
+  assert.match(renderToStaticMarkup(createElement(DataviewPanel, props)), /Create Panel from Dataview/);
+  const render = notes => renderToStaticMarkup(createElement(DataviewPanelResults, {
+    ...props, notes, id: "wiki-dataview-reading", query: 'LIST\nFROM "Books"',
+  }));
+  assert.match(render(notes), /No matches/);
+  const updated = render([...notes, buildNote("Books/Dune.md", "/vault/Books/Dune.md", "# Dune", 2)]);
+  assert.match(updated, /id="wiki-dataview-reading-table-row-0"[^>]*>Dune/);
+  assert.doesNotMatch(updated, /Inbox|textarea|Run query/);
+});
+
 test("Modules lists every rail icon, including hidden entries and the fixed Settings action", async () => {
   const mocks = {
-    "./ActivityRail": { WIKI_RAIL_META: await component("ActivityRail", {}, "WIKI_RAIL_META") },
+    "./ActivityRail": await component("ActivityRail", {
+      "./DataviewIcons": await component("DataviewIcons", {}, null),
+    }, null),
     "./settings": await import("../components/Wiki/settings.ts"),
     "../Settings/SettingsSwitch": { SettingsSwitch: await component("../Settings/SettingsSwitch", {}, "SettingsSwitch") },
   };
@@ -285,11 +325,12 @@ test("Modules lists every rail icon, including hidden entries and the fixed Sett
   const find = await component("ModuleSettings", mocks, "matchingModules");
   const { DEFAULT_VAULT_WORKSPACE: w, WIKI_RAIL_ITEMS } = libraries["@/lib/wiki-vault"];
   const rails = {
+    dataviewPanels: [],
     hidden: ["graph", "settings"],
     left: { order: w.leftOrder, topCount: w.leftTopCount },
     right: { order: w.rightOrder, topCount: w.rightTopCount },
   };
-  const render = query => renderToStaticMarkup(createElement(Modules, { rails, items: find(query) }));
+  const render = query => renderToStaticMarkup(createElement(Modules, { rails, items: find(query, rails.dataviewPanels) }));
   const html = render("");
   assert.equal(html.match(/role="switch"/g).length, WIKI_RAIL_ITEMS.length + 1);
   assert.equal(html.match(/<select /g).length, WIKI_RAIL_ITEMS.length);
@@ -303,6 +344,11 @@ test("Modules lists every rail icon, including hidden entries and the fixed Sett
   assert.doesNotMatch(filtered, /aria-label="Reorder /);
   assert.doesNotMatch(filtered, /id="wiki-module-files-switch"/);
   assert.match(filtered, /Show all to reorder/);
+  const panel = { id: "dataview-books", name: "Reading queue", icon: "Book", query: "LIST" };
+  rails.dataviewPanels.push(panel);
+  rails.left.order = [...w.leftOrder, panel.id];
+  assert.match(render("reading queue"), /aria-label="Reading queue position"/);
+  assert.match(render(""), /aria-label="Reorder Reading queue"/);
 });
 
 test("vault shortcuts support search, recording, conflict checks, clearing and reset", async () => {
@@ -467,6 +513,54 @@ test("App theme previews every palette in the active color mode and selects a th
   }
   actions.get("wiki-settings-theme-moderndark")();
   assert.deepEqual({ ...patch }, { theme: "moderndark" });
+});
+
+test("only attachment and template settings search the active vault and update their own path", async () => {
+  const config = await import("../components/Wiki/settings.ts");
+  let picker, changed;
+  const Row = await component("SettingsDialog", {
+    "@/lib/appearance": { THEMES: [] },
+    "../Settings/VaultFolderCombobox": { VaultFolderCombobox: props => { picker = props; return null; } },
+    "./settings": config,
+  }, "SettingRow");
+  const settings = libraries["@/lib/wiki-vault"].parseVaultSettings({});
+  for (const field of config.wikiSettingsSections.flatMap(section => section.fields).filter(field => field.folder)) {
+    picker = null;
+    renderToStaticMarkup(createElement(Row, { field, settings, vaultPath: "C:/Demo", onChange: next => { changed = next; } }));
+    if (field.key !== "attachmentFolder" && field.key !== "templatesFolder") {
+      assert.equal(picker, null);
+      continue;
+    }
+    assert.equal(picker.vaultPath, "C:/Demo");
+    assert.equal(picker.value, settings[field.key]);
+    assert.equal(picker.attachments, field.key === "attachmentFolder");
+    picker.onChange("Work/Shared");
+    assert.deepEqual({ ...changed }, { ...settings, [field.key]: "Work/Shared" });
+  }
+});
+
+test("folder search keeps nested paths, permits custom destinations and excludes files and vault internals", async () => {
+  const search = await component("../Settings/VaultFolderCombobox", {
+    "@/lib/wiki-links": await import("./wiki-links.ts"),
+    "@/lib/wiki-path-search": {
+      vaultMentionSearch: async (root, query, kind) => {
+        assert.equal(root, "C:/Demo");
+        assert.equal(kind, "folders");
+        return query === "media" ? [{ path: "Work/Media" }, { path: ".ce-ade-vault/media" }] : [];
+      },
+    },
+    "@/lib/workbench-client": { statPath: async (_, path) => ({ exists: path === "Note.md", folder: false }) },
+  }, "searchFolders");
+  const find = (query, attachments = true) => search("C:/Demo", query, attachments);
+  assert.deepEqual(Array.from((await find("media")).paths), ["Work/Media"]);
+  assert.equal((await find("New\\Images/")).custom, "New/Images");
+  assert.equal((await find("Notes [old]", false)).custom, "Notes [old]");
+  for (const query of ["Note.md", "../outside", "D:\\outside", ".ce-ade-vault", "Notes [old]"]) {
+    const result = await find(query);
+    assert.ok(result.message);
+    assert.equal(result.paths.length, 0);
+    assert.equal(result.custom, undefined);
+  }
 });
 
 test("Appearance shows a labeled full-width placeholder for each unset editor width", async () => {
@@ -771,6 +865,23 @@ test("Wiki close shortcut targets the explicit tab selection before the active t
   choose(1, { shiftKey: true });
   close();
   assert.deepEqual(closed.at(-1), ["A.md", "D.md"]);
+});
+
+test("custom Dataview panels display the chosen icon and name on the active rail", async () => {
+  const Rail = await component("ActivityRail", {
+    react: { ...require("react"), useSyncExternalStore: (_, snapshot) => snapshot() },
+    "@/lib/stores/layout": { useLayout: select => select({ railLabels: true }) },
+    "./DataviewIcons": await component("DataviewIcons", {}, null),
+  });
+  const panel = { id: "dataview-one", name: "Reading queue", icon: "Star", query: "LIST" };
+  const rails = {
+    hidden: [], dataviewPanels: [panel],
+    right: { order: [panel.id], topCount: 1, open: true, active: panel.id },
+  };
+  const html = renderToStaticMarkup(createElement(Rail, { side: "right", rails }));
+  assert.match(html, /aria-label="Reading queue" aria-pressed="true" aria-controls="wiki-right-panel"/);
+  assert.match(html, /lucide-star/);
+  assert.match(html, />Reading queue<\/span>/);
 });
 
 test("the right rail renders each note panel with its own accessible toggle", async () => {

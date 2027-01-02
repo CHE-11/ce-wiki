@@ -41,6 +41,27 @@ test("preview keeps wiki links on their source lines without doubling hard break
   }
 });
 
+test("preview keeps underscore paths, headings and aliases literal inside wiki links", () => {
+  const path = "_Inbox_/templates/Center - Green - 20px";
+  const source = [
+    "[[~Article]]",
+    "[[" + path + "]]",
+    "[[Guide#_Part_|_Read me_]][[_Inbox_/Two]]",
+    "",
+    "_See_ [[docs]](guide.md) and [[more]][ref]",
+    "",
+    "[ref]: more.md",
+  ].join("\n");
+  const html = renderToStaticMarkup(createElement(Markdown, {
+    remarkPlugins: [remarkGfm, remarkWikiLinks],
+    urlTransform: wikiUrlTransform,
+  }, source));
+  assert.equal(html.match(/<br\/>/g)?.length, 2);
+  assert.ok(html.includes('<a href="' + wikiHref(path).replaceAll("&", "&amp;") + '">' + path + "</a>"));
+  assert.match(html, /target=Guide&amp;heading=_Part_[^>]*>_Read me_<\/a><a [^>]+>_Inbox_\/Two<\/a>/);
+  assert.match(html, /<em>See<\/em> <a href="guide.md">\[docs\]<\/a> and <a href="more.md">\[more\]<\/a>/);
+});
+
 test("wiki links, tags and frontmatter skip fenced code", () => {
   const text = "---\ntitle: Home\ntags: [alpha, beta]\n---\nSee [[Guide|the guide]] and #gamma.\n```\n[[Hidden]] #nope\n```\n";
   const parsed = parseFrontmatter(text);

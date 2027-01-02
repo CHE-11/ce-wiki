@@ -77,7 +77,12 @@ function wikiEdit(link: WikiLink, dest: string): Edit {
 }
 
 /** Resolve all references in the original vault. A batch may swap names or move both ends of a link. */
-export function planVaultMove(moves: PathMove[], notes: readonly Note[], files: readonly string[]) {
+export async function planVaultMove(
+  moves: PathMove[], notes: readonly Note[], files: readonly string[],
+  onScan?: (checked: number, total: number) => void,
+) {
+  onScan?.(0, notes.length);
+  let lastReport = performance.now();
   const moved = movedPaths(moves, () => {});
   const destinations = new Set(moves.map(move => projectKey(move.to)));
   const replaced = (path: string) => moved(path) === path && destinations.has(projectKey(path));
@@ -146,7 +151,13 @@ export function planVaultMove(moves: PathMove[], notes: readonly Note[], files: 
   }
 
   const updates: ImportUpdate[] = [];
-  for (const note of notes) {
+  for (const [index, note] of notes.entries()) {
+    // Give the webview a chance to paint during long Markdown scans.
+    if (onScan && performance.now() - lastReport >= 32) {
+      if (index > 0) onScan(index, notes.length);
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      lastReport = performance.now();
+    }
     if (replaced(note.path)) continue;
     const next = rewrite(note.path, note.text, note.links);
     if (next !== note.text) {
@@ -154,5 +165,6 @@ export function planVaultMove(moves: PathMove[], notes: readonly Note[], files: 
       changed.add(note.path);
     }
   }
+  if (notes.length) onScan?.(notes.length, notes.length);
   return { updates, rewrite, changed: [...changed] };
 }
