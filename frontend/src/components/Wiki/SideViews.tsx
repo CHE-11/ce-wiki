@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import type { SearchOptions } from "../../../../types/workbench";
 import SearchWorker from "../../workers/wiki-search.worker?worker";
 import type { SearchResponse } from "../../workers/wiki-search.worker";
 import { vaultSearch } from "@/lib/git-client";
-import { runDataviewQuery } from "@/lib/wiki-dataview";
+import { filterDataviewResult, runDataviewQuery, type DataviewResult } from "@/lib/wiki-dataview";
+import { isVaultNote } from "@/lib/wiki-links";
 import { localGraphIds } from "@/lib/wiki-graph-layout";
 import { selectionStats } from "@/lib/wiki-file-info";
 import { joinPath } from "@/lib/paths";
@@ -22,7 +24,7 @@ import { highlightSearchHit, searchHighlights } from "@/lib/wiki-search";
 import { cn } from "@/lib/cn";
 import { listNoteSnapshots, readVaultText, type NoteSnapshot, type SavedQuery } from "@/lib/wiki-vault-io";
 import { DataviewHelp } from "./DataviewHelp";
-import { CreateDataviewPanelDialog } from "./CreateDataviewPanelDialog";
+import { DataviewPanelDialog } from "./DataviewPanelDialog";
 import { highlightedText, SearchFields } from "./SearchFields";
 import { GraphCanvas } from "./GraphCanvas";
 
@@ -251,7 +253,11 @@ export function GraphView({ notes, active, local, setLocal, onOpen }: {
   );
 }
 
-function DataviewResults({ id, result, onOpen }: { id: string; result: ReturnType<typeof runDataviewQuery>; onOpen: Open }) {
+function noteExtension(path: string) {
+  return isVaultNote(path) ? path.slice(path.lastIndexOf(".")) : "";
+}
+
+function DataviewResults({ id, result, onOpen, custom }: { id: string; result: DataviewResult; onOpen: Open; custom: boolean }) {
   if (result.error) return <p id={id + "-error"} className="text-xs text-amber-300">{result.error}</p>;
   if (!result.rows.length) return <p id={id + "-empty"} className="text-xs text-zinc-500">No matches.</p>;
   if (result.groups?.length) {
@@ -260,7 +266,7 @@ function DataviewResults({ id, result, onOpen }: { id: string; result: ReturnTyp
         {result.groups.map(group => (
           <div id={id + "-group-" + group.key} key={group.key} className="mb-2">
             <p id={id + "-group-title-" + group.key} className="px-1 py-1 text-[11px] text-zinc-500">{group.key}</p>
-            <DataviewResults id={id + "-group-rows-" + group.key} result={{ ...result, groups: undefined, rows: group.rows }} onOpen={onOpen} />
+            <DataviewResults id={id + "-group-rows-" + group.key} result={{ ...result, groups: undefined, rows: group.rows }} onOpen={onOpen} custom={custom} />
           </div>
         ))}
       </div>
@@ -270,8 +276,15 @@ function DataviewResults({ id, result, onOpen }: { id: string; result: ReturnTyp
     return (
       <div id={id}>
         {result.rows.map((row, index) => (
-          <button id={id + "-row-" + index} key={row.note.path + index} type="button" className="block w-full px-1 py-1 text-left text-xs text-sky-300 hover:underline" onClick={() => onOpen(row.note.absolute)}>
-            {row.note.title}
+          <button id={id + "-row-" + index} key={row.note.path + index} type="button" title={custom ? row.note.path : undefined}
+            className={cn("w-full px-1 py-1 text-left text-xs text-sky-300", custom ? "group flex items-center justify-between gap-2 rounded hover:bg-zinc-800" : "block hover:underline")}
+            onClick={() => onOpen(row.note.absolute)}>
+            {custom ? (
+              <>
+                <span className="truncate group-hover:underline">{row.note.title}</span>
+                <span className="shrink-0 text-[11px] text-zinc-400">{noteExtension(row.note.path)}</span>
+              </>
+            ) : row.note.title}
           </button>
         ))}
       </div>
@@ -280,10 +293,11 @@ function DataviewResults({ id, result, onOpen }: { id: string; result: ReturnTyp
   const { columns } = result.query;
   return (
     <div id={id} className="overflow-x-auto">
-      <table id={id + "-table"} className="border-collapse text-[11px]">
+      <table id={id + "-table"} className={cn("border-collapse text-[11px]", custom && "w-full")}>
         <thead id={id + "-head"}>
           <tr id={id + "-head-row"}>
             {columns.map(column => <th id={id + "-head-" + column} key={column} className="border border-zinc-700 px-1 py-0.5 text-left">{column}</th>)}
+            {custom && <th scope="col" aria-label="File extension" className="sticky right-0 w-px border border-zinc-700 bg-chrome px-1 py-0.5 text-right">Ext.</th>}
           </tr>
         </thead>
         <tbody id={id + "-body"}>
@@ -296,6 +310,7 @@ function DataviewResults({ id, result, onOpen }: { id: string; result: ReturnTyp
                   ) : row.values[column]}
                 </td>
               ))}
+              {custom && <td className="sticky right-0 border border-zinc-800 bg-chrome px-1 py-0.5 text-right text-zinc-400">{noteExtension(row.note.path)}</td>}
             </tr>
           ))}
         </tbody>
@@ -310,12 +325,40 @@ type DataviewProps = {
   onOpen: Open;
 };
 
-export function DataviewPanelResults({ id, query, notes, current, onOpen }: DataviewProps & { id: string; query: string }) {
+export function DataviewPanelResults({ id, query, notes, current, onOpen, custom = false }: DataviewProps & {
+  id: string;
+  query: string;
+  custom?: boolean;
+}) {
+  const [filter, setFilter] = useState("");
+  const results = useRef<HTMLDivElement>(null);
   const result = useMemo(() => runDataviewQuery(query, notes, current), [query, notes, current]);
+  const filtered = useMemo(() => filterDataviewResult(result, filter), [result, filter]);
+  function updateFilter(value: string) {
+    setFilter(value);
+    if (results.current) results.current.scrollTop = 0;
+  }
   return (
-    <div id={id + "-results"} className="min-h-0 flex-1 overflow-auto">
-      <DataviewResults id={id + "-table"} result={result} onOpen={onOpen} />
-    </div>
+    <>
+      {custom && (
+        <div className="relative shrink-0 px-3 py-2">
+          <Search size={13} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-5 -translate-y-1/2 text-zinc-500" />
+          <input id={id + "-filter"} type="search" aria-label="Filter panel results" placeholder="Filter results"
+            autoComplete="off" spellCheck={false} value={filter}
+            onChange={event => updateFilter(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== "Escape" || !filter || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              updateFilter("");
+            }}
+            className="h-7 w-full rounded border border-zinc-700 bg-zinc-950 pr-2 pl-7 text-xs text-zinc-100 outline-none focus:border-sky-500" />
+        </div>
+      )}
+      <div ref={results} id={id + "-results"} className={cn("min-h-0 flex-1 overflow-auto", custom && "px-3 pb-2")}>
+        <DataviewResults id={id + "-table"} result={filtered} onOpen={onOpen} custom={custom} />
+      </div>
+    </>
   );
 }
 
@@ -339,9 +382,10 @@ export function DataviewPanel({ notes, current, saved = [], onOpen, onSaveQuery,
         <button id="wiki-dataview-save" type="button" className="rounded px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800" onClick={() => onSaveQuery?.(query.split("\n")[0] || "Query", query)}>Save query</button>
         <button id="wiki-dataview-create-panel" type="button" className="rounded px-2 py-1 text-left text-xs text-sky-300 hover:bg-zinc-800" onClick={createPanel}>Create Panel from Dataview</button>
       </div>
-      {creating && <CreateDataviewPanelDialog
+      {creating && <DataviewPanelDialog
+        initialQuery={query}
         onClose={() => setCreating(false)}
-        onCreate={(name, icon) => { setCreating(false); onCreatePanel(name, icon, query); }}
+        onSave={(name, icon, panelQuery) => { setCreating(false); onCreatePanel(name, icon, panelQuery); }}
       />}
       <DataviewHelp notes={notes} />
       {saved.map(item => (

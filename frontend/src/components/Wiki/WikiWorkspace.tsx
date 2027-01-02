@@ -114,6 +114,7 @@ import { NoteProperties } from "./NoteProperties";
 import { ChatPanel, type WikiAsk } from "./ChatPanel";
 import { FileInfoView } from "./FileInfoView";
 import { ActivityRail, RailDragGhost, wikiRailMeta } from "./ActivityRail";
+import { DataviewPanelTitle } from "./DataviewPanelDialog";
 import { useVault } from "./useVault";
 import {
   BacklinksView,
@@ -1644,7 +1645,13 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
       <>
         {(view !== "files" || !explorerRoot) && (
           <div id={headerId} className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 pr-1 pl-3 text-xs text-zinc-400">
-            <span id={headerId + "-text"} className="mr-auto truncate">{meta.label}</span>
+            {panel ? (
+              <DataviewPanelTitle key={panel.id} id={headerId} panel={panel}
+                onSave={(name, icon, query) => setRails(state => ({
+                  ...state,
+                  dataviewPanels: state.dataviewPanels.map(item => item.id === panel.id ? { ...item, name, icon, query } : item),
+                }))} />
+            ) : <span id={headerId + "-text"} className="mr-auto truncate">{meta.label}</span>}
             {view !== "chat" && indexStatus}
             {closeButton}
           </div>
@@ -1704,7 +1711,7 @@ export function WikiWorkspace({ desktop = true, restoreLastVault = true, confirm
         {view === "search" && <SearchView root={explorerRoot} notes={notes} unsaved={unsaved} current={currentNote?.path ?? null} revision={revision} onOpen={(path, heading) => void openLinked(path, focusedRef.current, heading)} onAsk={askVault} onHover={hoverNote} />}
         {view === "tags" && <TagsView notes={notes} onOpen={path => void open(path)} onHoverTag={hoverTag} />}
         {panel && (
-          <DataviewPanelResults key={panel.id} id={"wiki-" + panel.id} query={panel.query}
+          <DataviewPanelResults key={panel.id} id={"wiki-" + panel.id} query={panel.query} custom
             notes={notes} current={currentNote} onOpen={path => void open(path)} />
         )}
         {view === "dataview" && (

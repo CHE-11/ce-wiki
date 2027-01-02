@@ -43,19 +43,33 @@ export type DataviewResult = {
   error?: string;
 };
 
-const KIND = /^(LIST|TABLE)\b(.*)$/i;
+export function filterDataviewResult(result: DataviewResult, filter: string): DataviewResult {
+  const term = filter.trim().toLowerCase();
+  if (!term || !result.rows.length) return result;
+  const includes = (text: string) => text.toLowerCase().includes(term);
+  const matches = ({ note, values }: DataviewRow) =>
+    includes(note.title) || includes(note.path) || result.query.columns.some(column => includes(values[column]));
+  if (!result.groups) return { ...result, rows: result.rows.filter(matches) };
+  const groups = result.groups.map(group => includes(group.key) ? group : {
+    ...group, rows: group.rows.filter(matches),
+  }).filter(group => group.rows.length);
+  return { ...result, groups, rows: groups.flatMap(group => group.rows) };
+}
+
+const QUERY_HEAD = /^(LIST|TABLE)\b(.*?)(?:\s+FROM\s+(.+))?$/i;
 
 export function parseDataviewQuery(source: string): DataviewQuery {
   const lines = source.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith("//"));
   if (!lines.length) throw new Error("Dataview query is empty.");
-  const head = KIND.exec(lines[0]);
+  const head = QUERY_HEAD.exec(lines[0]);
   if (!head) throw new Error("Start a Dataview query with LIST or TABLE.");
-  const kind = head[1].toUpperCase() as DataviewKind;
+  const [, keyword, columnText, inlineSource = ""] = head;
+  const kind = keyword.toUpperCase() as DataviewKind;
   const columns = kind === "TABLE"
-    ? head[2].split(",").map(item => item.trim()).filter(Boolean)
+    ? columnText.split(",").map(item => item.trim()).filter(Boolean)
     : [];
   if (kind === "TABLE" && !columns.length) throw new Error("TABLE needs at least one column.");
-  const query: DataviewQuery = { kind, columns, from: { type: "all" }, where: [] };
+  const query: DataviewQuery = { kind, columns, from: parseFrom(inlineSource), where: [] };
   for (const line of lines.slice(1)) {
     if (/^FROM\b/i.test(line)) {
       query.from = parseFrom(line.slice(4).trim());

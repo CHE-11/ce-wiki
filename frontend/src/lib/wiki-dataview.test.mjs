@@ -7,7 +7,7 @@ const hooks = registerHooks({
     return next(name.startsWith("./") && !name.endsWith(".ts") ? name + ".ts" : name, context);
   },
 });
-const { DATAVIEW_COLUMNS, dataviewProperties, runDataviewQuery } = await import("./wiki-dataview.ts");
+const { DATAVIEW_COLUMNS, dataviewProperties, filterDataviewResult, runDataviewQuery } = await import("./wiki-dataview.ts");
 const { buildNote, linkNotes } = await import("./wiki-index.ts");
 hooks.deregister();
 
@@ -18,6 +18,21 @@ function notes() {
     buildNote("Inbox.md", "/vault/Inbox.md", "# Inbox\n#home\n", 3),
   ]);
 }
+
+test("panel search narrows existing rows and groups without changing the query or its limit", () => {
+  const grouped = runDataviewQuery("TABLE status\nGROUP BY file.folder", notes());
+  const filtered = filterDataviewResult(grouped, " DONE ");
+  assert.deepEqual(filtered.groups.map(group => group.key), ["Projects"]);
+  assert.deepEqual(filtered.rows.map(row => row.note.title), ["Beta"]);
+  assert.deepEqual(filtered.groups[0].rows, filtered.rows);
+  assert.equal(filterDataviewResult(grouped, "(none)").rows[0].note.title, "Inbox");
+  assert.equal(filterDataviewResult(grouped, "no match").groups.length, 0);
+  assert.equal(filterDataviewResult(grouped, "  ").rows.length, 3);
+  const list = runDataviewQuery("LIST\nSORT file.name DESC\nLIMIT 2", notes());
+  assert.deepEqual(filterDataviewResult(list, ".md").rows.map(row => row.note.title), ["Inbox", "Beta"]);
+  assert.equal(filterDataviewResult(list, "projects/").rows.length, 1);
+  assert.equal(filterDataviewResult(list, "alpha").rows.length, 0);
+});
 
 test("the columns in query help resolve against each result and the open note", () => {
   const catalog = notes();
@@ -49,6 +64,27 @@ test("TABLE queries filter folder, tag and frontmatter", () => {
   assert.equal(result.error, undefined);
   assert.deepEqual(result.rows.map(row => row.note.title), ["Alpha"]);
   assert.equal(result.rows[0].values.status, "open");
+});
+
+test("LIST FROM only returns notes under the requested folder, sorted by name", () => {
+  const query = 'LIST FROM "Longterm Planning"\nSORT file.name ASC';
+  const missing = runDataviewQuery(query, notes());
+  assert.equal(missing.error, undefined);
+  assert.deepEqual(missing.rows.map(row => row.note.path), []);
+
+  const catalog = ["Longterm Planning/Zulu.md", "Longterm Planning/Next/Alpha.md", "Longterm Planning Archive/Old.md"]
+    .map(path => buildNote(path, "/vault/" + path, "", 1));
+  const result = runDataviewQuery(query, catalog);
+  assert.deepEqual(result.rows.map(row => row.note.path), ["Longterm Planning/Next/Alpha.md", "Longterm Planning/Zulu.md"]);
+});
+
+test("inline FROM preserves TABLE columns and uses the same sources as a separate FROM line", () => {
+  const catalog = notes();
+  for (const source of ['"Projects"', "#work", "[[Beta]]"]) {
+    const inline = runDataviewQuery("TABLE file.name, status from " + source, catalog);
+    const multiline = runDataviewQuery("TABLE file.name, status\nFROM " + source, catalog);
+    assert.deepEqual(inline, multiline);
+  }
 });
 
 test("LIST and unsupported queries report useful results", () => {

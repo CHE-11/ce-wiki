@@ -14,7 +14,7 @@ const hooks = registerHooks({
   },
 });
 const libraries = {};
-for (const name of ["wiki-vault", "wiki-layout", "wiki-shortcuts", "commands", "recent-vaults", "wiki-nav", "paths", "tree", "cn", "wiki-dataview", "wiki-index"]) {
+for (const name of ["wiki-vault", "wiki-layout", "wiki-shortcuts", "commands", "recent-vaults", "wiki-nav", "paths", "tree", "cn", "wiki-dataview", "wiki-index", "wiki-links"]) {
   libraries["@/lib/" + name] = await import("./" + name + ".ts");
 }
 hooks.deregister();
@@ -275,15 +275,31 @@ test("App updates install the checked version once, show progress and allow retr
   assert.doesNotMatch(render(), /Download failed/);
 });
 
-test("Dataview creation requires a name and filters the icon dropdown by name", async () => {
-  const Dialog = await component("CreateDataviewPanelDialog", {
+test("Dataview panels require a name, prefill edits and filter the icon dropdown by name", async () => {
+  const Dialog = await component("DataviewPanelDialog", {
     "../Dialogs/Dialog": await component("../Dialogs/Dialog", { "../../lib/cn": libraries["@/lib/cn"] }, null),
     "./DataviewIcons": await component("DataviewIcons", {}, null),
   });
-  const html = renderToStaticMarkup(createElement(Dialog));
+  const html = renderToStaticMarkup(createElement(Dialog, { initialQuery: "LIST" }));
   assert.match(html, /Panel Name/);
   assert.match(html, /role="combobox"[^>]*aria-expanded="false"/);
   assert.match(html, /<button[^>]+disabled=""[^>]*>Create Panel/);
+  assert.doesNotMatch(html, /<textarea/);
+  const renderEdit = query => renderToStaticMarkup(createElement(Dialog, {
+    panel: { id: "dataview-reading", name: "Reading", icon: "Book", query },
+  }));
+  const edit = renderEdit("LIST\nFROM #books");
+  assert.match(edit, /Edit Dataview Panel/);
+  assert.match(edit, /value="Reading"/);
+  assert.match(edit, /value="Book"/);
+  assert.match(edit, /<textarea[^>]*>LIST\nFROM #books<\/textarea>/);
+  assert.match(edit, />Save changes<\//);
+  assert.doesNotMatch(edit, /disabled=""|role="alert"/);
+  for (const query of [" ", "TABLE", "LIST\nLIMIT many"]) {
+    const invalid = renderEdit(query);
+    assert.match(invalid, /role="alert"/);
+    assert.match(invalid, /<button[^>]+disabled=""[^>]*>Save changes/);
+  }
 
   let search = "BOOK";
   const Picker = await component("DataviewIcons", {
@@ -303,14 +319,25 @@ test("a Dataview rail panel renders only live query matches with its own result 
   const { buildNote } = libraries["@/lib/wiki-index"];
   const notes = [buildNote("Inbox.md", "/vault/Inbox.md", "# Inbox", 1)];
   const props = { notes, current: null, onOpen() {} };
-  assert.match(renderToStaticMarkup(createElement(DataviewPanel, props)), /Create Panel from Dataview/);
+  const editor = renderToStaticMarkup(createElement(DataviewPanel, props));
+  assert.match(editor, /Create Panel from Dataview/);
+  assert.doesNotMatch(editor, /type="search"|>\.md</);
   const render = notes => renderToStaticMarkup(createElement(DataviewPanelResults, {
-    ...props, notes, id: "wiki-dataview-reading", query: 'LIST\nFROM "Books"',
+    ...props, notes, custom: true, id: "wiki-dataview-reading", query: 'LIST\nFROM "Books"',
   }));
   assert.match(render(notes), /No matches/);
-  const updated = render([...notes, buildNote("Books/Dune.md", "/vault/Books/Dune.md", "# Dune", 2)]);
-  assert.match(updated, /id="wiki-dataview-reading-table-row-0"[^>]*>Dune/);
+  const books = ["Dune.md", "Emma.mdx", "Persuasion.markdown"].map(name => buildNote("Books/" + name, "/vault/Books/" + name, "", 2));
+  const updated = render([...notes, ...books]);
+  assert.match(updated, /type="search".*id="wiki-dataview-reading-results"/);
+  assert.match(updated, /id="wiki-dataview-reading-table-row-0"[^>]*>.*Dune<\/span>.*>\.md<\/span>/);
+  assert.match(updated, />\.mdx<\/span>/);
+  assert.match(updated, />\.markdown<\/span>/);
   assert.doesNotMatch(updated, /Inbox|textarea|Run query/);
+  const table = renderToStaticMarkup(createElement(DataviewPanelResults, {
+    ...props, notes: books, custom: true, id: "wiki-dataview-table", query: "TABLE file.name\nGROUP BY file.folder",
+  }));
+  assert.match(table, />Books<\/p>/);
+  assert.match(table, />Emma<\/button><\/td><td[^>]*>\.mdx<\/td>/);
 });
 
 test("Modules lists every rail icon, including hidden entries and the fixed Settings action", async () => {
